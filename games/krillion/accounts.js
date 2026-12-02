@@ -66,36 +66,46 @@ export async function ratingOf(uuid) {
 
 // Rated results wait here until 55GMS has them (it applies each gameId once).
 // onApplied gets 55GMS's answer: { players: { uuid: { rating, delta } } }.
-// One flush runs at a time; the result it is sending is out of the queue, so
-// a full queue drops the oldest waiting result, never that one, and it goes
-// back to the front if the send fails.
+// Keep the current result outside the queue through both sending and backoff
+// so new results can only evict work that has not been attempted.
 const queue = [];
 let sending = null;
+let flushing = false;
 let timer = null;
 let backoff = 1000;
 
 export function postGame(result, onApplied) {
   if (!accountsEnabled) return;
-  if (queue.length >= QUEUE_MAX) log("krillion_game_dropped", { gameId: queue.shift().result.gameId });
+  if (queue.length + Number(sending !== null) >= QUEUE_MAX) {
+    log("krillion_game_dropped", { gameId: queue.shift().result.gameId });
+  }
   queue.push({ result, onApplied });
   flushSoon(0);
 }
 
 function flushSoon(delay) {
-  if (timer || sending) return;
+  if (timer || flushing) return;
   timer = setTimeout(flush, delay);
   timer.unref?.();
 }
 
 async function flush() {
   timer = null;
-  if (sending) return;
-  while (queue.length) {
-    sending = queue.shift();
-    const { result, onApplied } = sending;
-    try {
-      const { status, body } = await call("game", result, 10000);
-      if (status >= 500 || status === 403) throw new Error(`HTTP ${status}`);
+  if (flushing) return;
+  flushing = true;
+  try {
+    while (sending || queue.length) {
+      sending ??= queue.shift();
+      const { result, onApplied } = sending;
+      let response;
+      try {
+        response = await call("game", result, 10000);
+        if (response.status >= 500 || response.status === 403) throw new Error(`HTTP ${response.status}`);
+      } catch (err) {
+        log("krillion_game_post_failed", { gameId: result.gameId, error: String(err.message || err), retryMs: backoff });
+        break;
+      }
+      const { status, body } = response;
       sending = null;
       backoff = 1000;
       log("krillion_game_posted", { gameId: result.gameId, status });
@@ -104,14 +114,12 @@ async function flush() {
           onApplied?.(body.players);
         } catch {}
       }
-    } catch (err) {
-      queue.unshift(sending);
-      sending = null;
-      if (queue.length > QUEUE_MAX) log("krillion_game_dropped", { gameId: queue.pop().result.gameId });
-      log("krillion_game_post_failed", { gameId: result.gameId, error: String(err.message || err), retryMs: backoff });
+    }
+  } finally {
+    flushing = false;
+    if (sending) {
       flushSoon(backoff);
       backoff = Math.min(backoff * 2, 60000);
-      return;
     }
   }
 }

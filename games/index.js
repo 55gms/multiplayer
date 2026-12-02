@@ -1,6 +1,7 @@
 // Every game the server speaks for, by the name in its path: /api/mp/<name>/...
 import oneVOne from "./1v1/index.js";
 import ducklings from "./ducklings/index.js";
+import krillion from "./krillion/index.js";
 import fartnership from "./fartnership/index.js";
 import digdig from "./digdig/index.js";
 import smashkarts from "./smashkarts/index.js";
@@ -23,4 +24,5 @@ export default {
   // Bike Bros plays on the same servers as Kart Bros (*.kartbros.io), with the same protocol.
   bikebros: sessionGame("bikebros"),
   fartnership,
+  krillion,
 };

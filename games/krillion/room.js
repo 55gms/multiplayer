@@ -398,7 +398,9 @@ export class Room {
 
   start() {
     const playing = this.ready();
-    if (playing.length < MIN_PLAYERS_TO_START) return this.toLobby();
+    // A quick play table that lost players in the countdown gathers again.
+    const min = this.queue ? QUICK_PLAY_TABLES[this.queue].min : MIN_PLAYERS_TO_START;
+    if (playing.length < min) return this.toLobby();
     const now = Date.now();
     for (const p of this.players) {
       const inGame = playing.includes(p);
@@ -813,19 +815,22 @@ export class Room {
         this.changed();
         return;
       case "ban":
-        this.bans.add(target.account ? `u:${target.account.uuid}` : `ip:${target.ip}`);
-      // falls through
       case "remove":
-        this.say(null, `${target.name} was removed`);
-        this.dropPlayer(target, {
-          message:
-            action.action === "ban" ? "The host banned you from this room." : "The host removed you from this room.",
-          silent: true,
-        });
-        return;
+        break;
       default:
         throw new PartyError("Unknown action.");
     }
+    // A rated game's places are the players' own: nobody is removed from one
+    // once its countdown has started.
+    const playing =
+      (this.phase === "countdown" && target.ready) || (this.phase === "round" && target.alive);
+    if (this.rated && playing) throw new PartyError("Not during a rated game.", 409);
+    if (action.action === "ban") this.bans.add(target.account ? `u:${target.account.uuid}` : `ip:${target.ip}`);
+    this.say(null, `${target.name} was removed`);
+    this.dropPlayer(target, {
+      message: action.action === "ban" ? "The host banned you from this room." : "The host removed you from this room.",
+      silent: true,
+    });
   }
 
   isBanned(account, ip) {

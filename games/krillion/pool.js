@@ -112,10 +112,27 @@ export function dealCategory(seenBy, dealt) {
 }
 
 // The answer table's entry for what a player typed, or null.
+// As typed, without a leading "the", or as the singular or plural of a listed
+// answer (the daily prompts' answers come without aliases); the same as
+// 55GMS's lookupKey.
+function lookupKey(keys, key) {
+  const forms = key.startsWith("the ") ? [key, key.slice(4)] : [key];
+  for (const form of forms) if (keys.has(form)) return keys.get(form);
+  for (const form of forms) {
+    if (form.length < 4) continue;
+    const other = form.endsWith("es")
+      ? [form.slice(0, -1), form.slice(0, -2)]
+      : form.endsWith("s")
+        ? [form.slice(0, -1)]
+        : [`${form}s`, `${form}es`];
+    for (const o of other) if (keys.has(o)) return keys.get(o);
+  }
+  return undefined;
+}
+
 export function findAnswer(prompt, text) {
   const key = normalize(text);
   if (!key) return null;
-  let at = prompt.keys.get(key);
-  if (at === undefined && key.startsWith("the ")) at = prompt.keys.get(key.slice(4));
+  const at = lookupKey(prompt.keys, key);
   return at === undefined ? null : { index: at, ...prompt.answers[at] };
 }

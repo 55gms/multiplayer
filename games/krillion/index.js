@@ -263,6 +263,7 @@ async function quickPlay(body, ip) {
   const open = [...rooms.values()].filter(
     (r) =>
       r !== from &&
+      !r.closed &&
       r.queue === size &&
       r.rated === rated &&
       r.phase === "lobby" &&
@@ -278,6 +279,11 @@ async function quickPlay(body, ip) {
       .filter((r) => count(r) > here || (count(r) === here && r.code < fromCode))
       .sort((a, b) => count(b) - count(a));
     if (!better.length || !fromPlayer) return { stay: true };
+    // The seat that moves is this account's (or a guest's, for a guest), and
+    // the account has no other seat: an account never sits twice.
+    if ((fromPlayer.account?.uuid ?? null) !== (account?.uuid ?? null)) return { stay: true };
+    const elsewhere = seatOf(account);
+    if (elsewhere && elsewhere.player !== fromPlayer) return { stay: true };
     const seat = seatIn(better[0], body, account, ip);
     from.dropPlayer(fromPlayer, { silent: true });
     return { ...seat, quickPlay: "joined" };
@@ -289,6 +295,8 @@ async function quickPlay(body, ip) {
     ? open.sort((a, b) => Math.abs(a.averageRating() - rating) - Math.abs(b.averageRating() - rating))
     : open.sort((a, b) => count(b) - count(a));
   for (const room of ranked) {
+    // Giving up a seat above can have closed a table that was open.
+    if (room.closed) continue;
     if (rated && Math.abs(room.averageRating() - rating) > 150 + (Date.now() - room.lobbySince) / 200) continue;
     return { ...seatIn(room, body, account, ip), quickPlay: "joined" };
   }
@@ -347,9 +355,12 @@ async function handle(req, res, rest, ip) {
   if (req.method !== "POST") return send(res, 405, { error: "Method not allowed." });
   const body = await readBody(req);
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new PartyError("Bad request.");
-  if (rest === "rating") return send(res, 200, await rating(body));
+  // Each call here may ask 55GMS who the token is: all are rate limited
+  // first (the rating panel on the action budget, as it is asked often).
   const isAct = parts.length === 3 && parts[0] === "rooms" && parts[2] === "act";
-  if (isAct ? !allowAct(ip) : !allowSeat(ip)) throw new PartyError("Too many tries. Wait a moment.", 429);
+  const light = isAct || rest === "rating";
+  if (light ? !allowAct(ip) : !allowSeat(ip)) throw new PartyError("Too many tries. Wait a moment.", 429);
+  if (rest === "rating") return send(res, 200, await rating(body));
   if (rest === "rooms") return send(res, 200, await create(body, ip));
   if (rest === "quick-play") return send(res, 200, await quickPlay(body, ip));
   if (parts.length === 3 && parts[0] === "rooms") {
@@ -458,16 +469,19 @@ function upgrade(req, socket, head, rest) {
   socket.once("close", release);
   const url = new URL(req.url, "http://x");
   wss.handleUpgrade(req, socket, head, (ws) => {
+    // Before anything can refuse the seat: a bad frame during the close
+    // would otherwise be an unhandled error.
+    let s = null;
+    ws.on("error", () => (s ? s.detach() : ws.terminate()));
     const room = rooms.get(parts[1].toUpperCase());
     if (!room) return ws.close(4404, "no room");
     const player = room.byKey(url.searchParams.get("key"));
     if (!player) return ws.close(4403, "no seat");
-    const s = new Socket(ws, room, player, ip);
+    s = new Socket(ws, room, player, ip);
     sockets.add(s);
     ws.on("pong", () => (s.alive = true));
     ws.on("message", (data) => onMessage(s, data));
     ws.on("close", () => s.detach());
-    ws.on("error", () => s.detach());
     // The snapshot first; the change this connection makes follows as a patch.
     s.send({ t: "snap", room: snapshot(room) });
     room.connect(player, s);

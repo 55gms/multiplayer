@@ -11,7 +11,8 @@ What krillion.io's Party client (its Next.js chunks, snapshotted into 55GMS) sen
 - A category that takes `threshold` answers (6–12, a tenth of its answer table) is cleared: a new one is dealt after 1.3 s, with a new fuse.
 - The last one floating wins. If every other player leaves, the one left wins; if nobody is left, nobody does.
 - A player who leaves mid-game is out (they cannot come back into it). Mid-game newcomers watch and are dealt into the next game. After a game, players press again (or have auto-join on) to sit in the next lobby.
-- Host tools: settings (lobby only, not on quick play tables), chat on/off, mute, remove, ban (by 55GMS account, or by address for guests; one room only). Reports are logged.
+- Host tools: settings (lobby only, not on quick play tables), chat on/off, mute, remove, ban (by 55GMS account, or by address for guests; one room only; not on a player in a rated game once its countdown starts). Reports are logged.
+- A quick play table whose countdown loses players below its size's minimum goes back to gathering.
 
 ## Identity
 

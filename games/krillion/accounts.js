@@ -13,7 +13,20 @@ export const GUEST_TOKEN = "guest";
 export const accountsEnabled = gmsEnabled;
 
 const call = (path, body, timeout) => callGms(`/api/krillion/internal/${path}`, body, timeout);
-const cache = new Map(); // token -> { account, until }
+const cache = new Map(); // token -> { account, until }, oldest first
+const CACHE_MAX = 10000;
+
+function remember(token, account) {
+  cache.delete(token);
+  cache.set(token, { account, until: Date.now() + CACHE_MS });
+  while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
+}
+
+// Expired entries go even when nobody asks for them again.
+setInterval(() => {
+  const now = Date.now();
+  for (const [token, hit] of cache) if (hit.until <= now) cache.delete(token);
+}, CACHE_MS).unref?.();
 
 // { uuid, handle, rating } for an account token; null for a guest; undefined
 // for a token 55GMS does not know (expired, or from another server), which
@@ -27,13 +40,12 @@ export async function identify(token) {
   try {
     const { status, body } = await call("verify", { token }, VERIFY_MS);
     if (status === 404) {
-      cache.set(token, { account: undefined, until: Date.now() + CACHE_MS });
+      remember(token, undefined);
       return undefined;
     }
     if (status !== 200 || typeof body.uuid !== "string") return null;
     const account = { uuid: body.uuid, handle: String(body.handle || "").slice(0, 16), rating: Number(body.rating) || 1200 };
-    cache.set(token, { account, until: Date.now() + CACHE_MS });
-    if (cache.size > 10000) cache.delete(cache.keys().next().value);
+    remember(token, account);
     return account;
   } catch (err) {
     log("krillion_verify_failed", { error: String(err.message || err) });
@@ -54,7 +66,11 @@ export async function ratingOf(uuid) {
 
 // Rated results wait here until 55GMS has them (it applies each gameId once).
 // onApplied gets 55GMS's answer: { players: { uuid: { rating, delta } } }.
+// One flush runs at a time; the result it is sending is out of the queue, so
+// a full queue drops the oldest waiting result, never that one, and it goes
+// back to the front if the send fails.
 const queue = [];
+let sending = null;
 let timer = null;
 let backoff = 1000;
 
@@ -66,19 +82,21 @@ export function postGame(result, onApplied) {
 }
 
 function flushSoon(delay) {
-  if (timer) return;
+  if (timer || sending) return;
   timer = setTimeout(flush, delay);
   timer.unref?.();
 }
 
 async function flush() {
   timer = null;
+  if (sending) return;
   while (queue.length) {
-    const { result, onApplied } = queue[0];
+    sending = queue.shift();
+    const { result, onApplied } = sending;
     try {
       const { status, body } = await call("game", result, 10000);
       if (status >= 500 || status === 403) throw new Error(`HTTP ${status}`);
-      queue.shift();
+      sending = null;
       backoff = 1000;
       log("krillion_game_posted", { gameId: result.gameId, status });
       if (status === 200 && body?.players) {
@@ -87,6 +105,9 @@ async function flush() {
         } catch {}
       }
     } catch (err) {
+      queue.unshift(sending);
+      sending = null;
+      if (queue.length > QUEUE_MAX) log("krillion_game_dropped", { gameId: queue.pop().result.gameId });
       log("krillion_game_post_failed", { gameId: result.gameId, error: String(err.message || err), retryMs: backoff });
       flushSoon(backoff);
       backoff = Math.min(backoff * 2, 60000);

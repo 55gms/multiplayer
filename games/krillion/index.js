@@ -460,8 +460,9 @@ function upgrade(req, socket, head, rest) {
     ws.on("message", (data) => onMessage(s, data));
     ws.on("close", () => s.detach());
     ws.on("error", () => s.detach());
-    room.connect(player, s);
+    // The snapshot first; the change this connection makes follows as a patch.
     s.send({ t: "snap", room: snapshot(room) });
+    room.connect(player, s);
   });
 }
 

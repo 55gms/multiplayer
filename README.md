@@ -14,6 +14,7 @@ One server for the multiplayer games on [55GMS](https://github.com/55gms/55GMS).
 | Kart Bros                            | `/api/mp/kartbros/play`, `/api/mp/kartbros/ping`                                          | Blue Wizard's session server (MemoryPack frames over WebSocket): lobbies, host, relay |
 | Bike Bros                            | `/api/mp/bikebros/play`, `/api/mp/bikebros/ping`                                          | Kart Bros's session server, with its own sessions                                  |
 | Fartnership                          | `/api/mp/fartnership/ws`, `/api/mp/fartnership/api/presence`                              | JSON over WebSocket; rooms by 4-letter code, the game's own world runs here       |
+| Krillion: Puffer Party               | `/api/mp/krillion/rooms`, `/quick-play`, `/rating`, `/activity`, `/rooms/<code>/join`, `/act`, `/ws` | JSON over HTTP and WebSocket (`docs/krillion-party.md`); the game runs here       |
 
 `GET /api/mp/health` reports the games and open connections. Every minute the server logs one `stats` line (connections, rooms, players, bytes).
 
@@ -36,6 +37,7 @@ MP_DEBUG=1 node .     # also log every operation with its parameters
 - `games/digdig/` digdig.io: the packet cipher (`cipher.js`), the client's stream and snapshots (`stream.js`, `snapshot.js`), the map (`terrain.js`, the same as the client's), the game (`world.js`), what each player is shown (`connection.js`), bots (`bots.js`) and lobbies (`index.js`). `DIGDIG_ARENA_TILES` sets the arena radius (200 tiles), `DIGDIG_DEBUG=1` logs every client message. `tools/digdig/` holds the tools that worked the protocol out
 - `games/smashkarts/` the three Photon roles for Smash Karts (copies of 1v1's `rooms.js`, `game.js` and `presence.js`, without the referee and ranked code), and `remote.js`, the relay to the official Photon cloud
 - `games/kartbros/` Kart Bros's session server, also Bike Bros's: `wire.js` (frames, MemoryPack, the message ids and fields) and `index.js` (`sessionGame(name)`: sessions, members, host, relay)
+- `games/krillion/` Puffer Party: the rules (`room.js`), rooms, quick play and sockets (`index.js`), the categories read from 55GMS (`pool.js`) and 55GMS accounts and ratings (`accounts.js`); `docs/krillion-party.md`
 - `games/1v1/` the three Photon roles over one in-memory room registry (`rooms.js`), 55GMS accounts (`accounts.js`) and the match referee (`referee.js`)
 
 ## 1v1.lol
@@ -164,6 +166,12 @@ Every message is a JSON text frame with a type in `t`. Client to server:
 Server to client: `welcome`, `pong`, `room` (`room`: `{code, host, phase, config, players: [{id, name, animal, tint, fart, outfit, bot}]}`, `you`: this connection's player ids), `left`, `start` (`setup`: `{courseId, mode, chill, teams: [[player]]}`, the teams made as the game makes them for local play), `snap` (`s`: the world's snapshot, `ev`: its events since the last one), `results` (the world's results, once, when it ends), `votes`, `emote`, `sound`, `error` (`msg`, shown to the player).
 
 A match ends when the world says so, or after 15 minutes; the world runs on for 3 s under the results screen. A room is removed when its last person leaves. This server's limits apply, except that a message may be 256 KiB for the custom sounds. An 8-raft match of bots costs about 8% of a core (people cost less than bots) and sends 2.6 KB snapshots, about 420 KB/s to a full room, so rooms are capped at 60.
+
+## Krillion: Puffer Party
+
+Puffer Party is Krillion's multiplayer category game: the player holding the puffer names an answer to the category to pass it on before it pops. krillion.io runs it on its own closed server (`party.krillion.io`, with a Turnstile check and its own category bank), so the game runs here. The Party pages on 55GMS (`static/misc/krillion/party/`) are snapshots of krillion.io's with the server's address in the game's chunk changed to `/api/mp/krillion` on the page's host.
+
+The categories are every Krillion prompt 55GMS keeps (`services/krillionPool.js` there: each day's seven, and the games krillion.io gives away), with their answer tables; this server reads them from 55GMS's `/api/krillion/internal/pool` every 30 minutes. With no `MP_SHARED_SECRET` there are none and rooms cannot be made. Players signed in to 55GMS play under their handle and can play rated quick play; 55GMS keeps the ratings. `docs/krillion-party.md` has the rules, the API and the room state.
 
 ## Production
 

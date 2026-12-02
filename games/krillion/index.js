@@ -376,7 +376,7 @@ class Socket {
   }
 
   sendRaw(text) {
-    if (this.closed || this.ws.readyState !== this.ws.OPEN) return;
+    if (this.ws.readyState !== this.ws.OPEN) return;
     if (this.ws.bufferedAmount > MAX_BUFFERED) return this.ws.terminate();
     this.ws.send(text);
   }
@@ -389,6 +389,14 @@ class Socket {
     this.send({ t: "removed", ...(message ? { message } : {}) });
     this.detach();
     this.ws.close(4403, "removed");
+  }
+
+  // The player gave up the seat: the answer to their "leave" still goes out.
+  left() {
+    if (this.closed) return;
+    this.closed = true;
+    sockets.delete(this);
+    setTimeout(() => this.ws.close(1000, "left"), 250).unref?.();
   }
 
   gone(paused) {

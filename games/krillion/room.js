@@ -332,7 +332,8 @@ export class Room {
     p.left = true;
     p.connected = false;
     p.key = null;
-    for (const socket of p.sockets) socket.removed(message);
+    // The host's remove or ban tells the page why; leaving just closes.
+    for (const socket of p.sockets) (message ? socket.removed(message) : socket.left());
     p.sockets.clear();
     // Places stay on the board until the next lobby; anyone else goes now.
     if (p.place === null || this.phase === "lobby") this.players = this.players.filter((x) => x !== p);

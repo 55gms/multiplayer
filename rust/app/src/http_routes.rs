@@ -3,17 +3,36 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use axum::body::Body;
-use axum::extract::{Request, State};
+use axum::extract::{Extension, Request, State};
 use axum::http::{Method, StatusCode, Uri};
 use axum::middleware::Next;
 use axum::response::Response;
 use serde_json::json;
+
+use crate::transport::Transport;
 
 const NOT_FOUND: &str = r#"{"error":"not found"}"#;
 const NO_STORE: (&str, &str) = ("cache-control", "no-store");
 const CORS: (&str, &str) = ("access-control-allow-origin", "*");
 const DISCOVERY_HEADERS: [(&str, &str); 2] = [CORS, NO_STORE];
 const DIGDIG_MODES: &[&str] = &["ffa", "teams", "tag", "br", "maze"];
+pub const GAMES: &[&str] = &[
+    "1v1",
+    "basketbros",
+    "soccerbros",
+    "baseballbros",
+    "footballbros",
+    "hockeybros",
+    "wrestlebros",
+    "fightbros",
+    "ducklings",
+    "digdig",
+    "smashkarts",
+    "kartbros",
+    "bikebros",
+    "fartnership",
+    "krillion",
+];
 
 #[derive(Default)]
 pub struct Presence(Mutex<HashMap<Vec<u16>, (Instant, bool)>>);
@@ -23,8 +42,8 @@ impl Presence {
         let id = query(uri, "id").unwrap_or_default();
         let id: Vec<_> = id.encode_utf16().take(64).collect();
         let playing_now = query(uri, "s").is_some_and(|s| s == "game");
-        let now = Instant::now();
         let mut entries = self.0.lock().unwrap_or_else(|failure| failure.into_inner());
+        let now = Instant::now();
         if !id.is_empty() && (entries.len() < 50_000 || entries.contains_key(&id)) {
             entries.insert(id, (now, playing_now));
         }
@@ -34,7 +53,7 @@ impl Presence {
     }
 }
 
-fn query(uri: &Uri, key: &str) -> Option<String> {
+pub(crate) fn query(uri: &Uri, key: &str) -> Option<String> {
     url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes())
         .find_map(|(name, value)| (name == key).then(|| value.into_owned()))
 }
@@ -86,14 +105,20 @@ pub fn game_path(uri: &Uri) -> Option<(&str, &str)> {
     Some(path.split_once('/').unwrap_or((path, "")))
 }
 
-fn native_http(presence: &Presence, req: &Request) -> Option<Response> {
+fn native_http(presence: &Presence, transport: &Transport, req: &Request) -> Option<Response> {
     let Some((game, rest)) = game_path(req.uri()) else {
         return Some(not_found(&[NO_STORE]));
     };
     let uri = req.uri();
     let response = match (game, rest) {
-        // The existing server still owns these connection and room registries.
-        ("health" | "krillion", _) => return None,
+        ("health", _) => answer(
+            StatusCode::OK,
+            Some("application/json"),
+            &[NO_STORE],
+            json!({ "ok": true, "games": GAMES, "connections": transport.connection_count() })
+                .to_string(),
+        ),
+        ("krillion", _) => return None,
         (
             "basketbros" | "soccerbros" | "baseballbros" | "footballbros" | "hockeybros"
             | "wrestlebros" | "fightbros",
@@ -160,13 +185,32 @@ fn native_http(presence: &Presence, req: &Request) -> Option<Response> {
     Some(response)
 }
 
-pub async fn route(State(presence): State<Arc<Presence>>, req: Request, next: Next) -> Response {
+pub async fn route(
+    State(presence): State<Arc<Presence>>,
+    Extension(transport): Extension<Arc<Transport>>,
+    req: Request,
+    next: Next,
+) -> Response {
     if crate::original::is_upgrade(req.headers())
         || std::env::var("RUST_ANYTHING_UNIT_HTTP_ROUTES").as_deref() == Ok("original")
     {
         return next.run(req).await;
     }
-    if let Some(mut response) = native_http(&presence, &req) {
+    if let Some(("krillion", rest)) = game_path(req.uri())
+        && let Some(krillion) = &transport.krillion
+    {
+        let rest = rest.to_owned();
+        let ip = crate::transport::request_ip(&req);
+        let is_head = *req.method() == Method::HEAD;
+        let mut response = krillion
+            .http(&rest, ip.to_str().unwrap_or_default(), req)
+            .await;
+        if is_head {
+            *response.body_mut() = Body::empty();
+        }
+        return response;
+    }
+    if let Some(mut response) = native_http(&presence, &transport, &req) {
         if *req.method() == Method::HEAD {
             *response.body_mut() = Body::empty();
         }

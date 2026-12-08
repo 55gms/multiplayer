@@ -12,7 +12,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hyper_util::rt::TokioIo;
 
-const ROOT: &str = match option_env!("RUST_ANYTHING_REPO") {
+pub(crate) const ROOT: &str = match option_env!("RUST_ANYTHING_REPO") {
     Some(root) => root,
     None => concat!(env!("CARGO_MANIFEST_DIR"), "/../.."),
 };
@@ -261,6 +261,9 @@ async fn journal_http(
 pub async fn proxy(State(original): State<Original>, mut req: Request) -> Response {
     let websocket = is_upgrade(req.headers());
     let upgrade = websocket.then(|| hyper::upgrade::on(&mut req));
+    let connection = req
+        .extensions_mut()
+        .remove::<Arc<crate::transport::Connection>>();
     let (parts, body) = req.into_parts();
     let target = parts
         .uri
@@ -340,6 +343,7 @@ pub async fn proxy(State(original): State<Original>, mut req: Request) -> Respon
                     return StatusCode::BAD_GATEWAY.into_response();
                 };
                 tokio::spawn(async move {
+                    let _connection = connection;
                     if let Ok(client) = upgrade.await {
                         let _ =
                             tokio::io::copy_bidirectional(&mut TokioIo::new(client), &mut upstream)
@@ -387,8 +391,7 @@ pub fn client_ip(peer: SocketAddr, headers: &HeaderMap) -> HeaderValue {
             .filter_map(|header| header.to_str().ok())
             .flat_map(|header| header.split(','))
             .map(str::trim)
-            .filter(|part| !part.is_empty())
-            .last()
+            .rfind(|part| !part.is_empty())
         && let Ok(value) = HeaderValue::from_str(forwarded)
     {
         return value;

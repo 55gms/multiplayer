@@ -1,5 +1,11 @@
+mod bros;
+mod ducklings;
 mod http_routes;
+mod kart;
+mod krillion;
 mod original;
+mod photon;
+mod transport;
 mod units;
 
 use std::{net::SocketAddr, sync::Arc};
@@ -12,12 +18,16 @@ use original::shutdown_signal;
 async fn main() {
     original::report_fallbacks();
     let original = original::Original::start().await;
+    let transport = Arc::new(transport::Transport::new());
+    transport.start_stats();
     let app = units::router()
         .with_state(original.clone())
         .layer(middleware::from_fn_with_state(
             Arc::new(http_routes::Presence::default()),
             http_routes::route,
-        ));
+        ))
+        .layer(axum::Extension(transport.clone()))
+        .layer(middleware::from_fn_with_state(transport, transport::route));
     let port = std::env::var("PORT")
         .ok()
         .and_then(|p| p.parse().ok())

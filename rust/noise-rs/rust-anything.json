@@ -1,0 +1,55 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "games/digdig/terrain.js",
+  "language": "ts",
+  "kind": "napi",
+  "crate_name": "noise-rs",
+  "exports": [
+    {
+      "name": "noise",
+      "file": "games/digdig/terrain.js",
+      "line": 63,
+      "params": [
+        {
+          "name": "x",
+          "ts_type": "unknown",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "y",
+          "ts_type": "unknown",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "z",
+          "ts_type": "unknown",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "seed",
+          "ts_type": "unknown",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "unknown",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [
+    {
+      "name": "material",
+      "file": "games/digdig/terrain.js",
+      "line": 93,
+      "reason": "not hot in the profiled run; `go` ports one function"
+    }
+  ]
+}

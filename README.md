@@ -188,7 +188,9 @@ The categories are every Krillion prompt 55GMS keeps (`services/krillionPool.js`
 
 ## Production
 
-The same box as 55GMS. systemd runs `gms-multiplayer` on `127.0.0.1:8093` from `/root/multiplayer`; Caddy sends `/api/mp/*` to it on every hostname. A push to `main` runs `.github/workflows/deploy.yml`: syntax checks, then SSH with a key that may only run `/root/deploy-mp/entry.sh` (checkout, `npm ci`, restart, health check, restore on failure). Without the deploy secrets the deploy step is skipped.
+The same box as 55GMS. systemd runs `gms-multiplayer` on `127.0.0.1:8093` from `/root/multiplayer`; Caddy sends `/api/mp/*` to it on every hostname. The process is the Rust server (`/root/deploy-mp/multiplayer`, a symlink to the current release's binary in `/root/deploy-mp/bin/`). A push to `main` runs `.github/workflows/deploy.yml`: syntax checks and `cargo check`, then SSH with a key that may only run `/root/deploy-mp/entry.sh` (checkout, `npm ci`, `cargo build --release` with the toolchain in `rust-toolchain.toml`, installing the unit from the release, restart, health check, restore on failure). The first build takes several minutes; each release's binary is kept, so restoring one built before is instant. Without the deploy secrets the deploy step is skipped.
+
+Node stays installed: `RUST_ANYTHING_UNIT_<NAME>=original` in `/etc/gms-multiplayer.env` (names in `rust/MAP.md`) sends that part back to the JavaScript server, which the Rust binary then starts itself, then `systemctl restart gms-multiplayer`. To go back to Node entirely, deploy a release from before the switch (`deploy <sha>`): its unit runs `node index.js` and the script installs it.
 
 One-time setup on the server:
 
@@ -214,4 +216,4 @@ curl -s 127.0.0.1:8093/api/mp/health
 
   then `caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy`.
 
-- When `deploy/entry.sh` changes, copy it to `/root/deploy-mp/entry.sh` again. When the unit changes, copy it and `systemctl daemon-reload`.
+- When `deploy/entry.sh` changes, copy it to `/root/deploy-mp/entry.sh` again. The unit is installed by each deploy from the release it deploys.

@@ -93,6 +93,9 @@ case "$action" in
     # exiting.
     restore() {
       trap - ERR
+      # A failure inside a ( subshell ) runs this there too: leave the
+      # restore to the deploy itself, which sees the subshell fail.
+      [ "$BASH_SUBSHELL" -eq 0 ] || exit 1
       echo "$(date -u +%FT%TZ) $sha failed" >>"$LOG"
       release "$previous" || true
       die "deploy of $sha failed; restored $previous"

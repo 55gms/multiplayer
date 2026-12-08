@@ -1,0 +1,12 @@
+[request]
+method = "POST"
+path = "/api/mp/soccerbros/ping?region=bogus"
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+access-control-allow-origin = "*"
+cache-control = "no-store"
+content-type = "text/plain"

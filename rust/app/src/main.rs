@@ -1,0 +1,49 @@
+mod http_routes;
+mod original;
+mod units;
+
+use std::{net::SocketAddr, sync::Arc};
+
+use axum::middleware;
+use axum::serve::ListenerExt;
+use original::shutdown_signal;
+
+#[tokio::main]
+async fn main() {
+    original::report_fallbacks();
+    let original = original::Original::start().await;
+    let app = units::router()
+        .with_state(original.clone())
+        .layer(middleware::from_fn_with_state(
+            Arc::new(http_routes::Presence::default()),
+            http_routes::route,
+        ));
+    let port = std::env::var("PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .filter(|port| *port != 0)
+        .unwrap_or(8093);
+    let host = std::env::var("HOST")
+        .ok()
+        .filter(|host| !host.is_empty())
+        .unwrap_or_else(|| "0.0.0.0".into());
+    let listener = tokio::net::TcpListener::bind((host.as_str(), port))
+        .await
+        .expect("binding the port");
+    let listener = listener.tap_io(|tcp| {
+        let _ = tcp.set_nodelay(true);
+    });
+    let serving = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal());
+    tokio::select! {
+        served = std::future::IntoFuture::into_future(serving) => served.expect("serving"),
+        () = async {
+            shutdown_signal().await;
+            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+        } => {}
+    }
+    original.stop();
+}

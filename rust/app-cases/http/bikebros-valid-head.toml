@@ -1,0 +1,12 @@
+[request]
+method = "HEAD"
+path = "/api/mp/bikebros/ping?region=da"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+access-control-allow-origin = "*"
+cache-control = "no-store"
+content-type = "text/plain"

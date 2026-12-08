@@ -1,0 +1,12 @@
+[request]
+method = "PUT"
+path = "/api/mp/krillion/rooms"
+
+[response]
+status = 405
+optional_headers = []
+
+[response.headers]
+access-control-allow-origin = "*"
+cache-control = "no-store"
+content-type = "application/json"

@@ -1,0 +1,12 @@
+[request]
+method = "GET"
+path = "/api/mp/wrestlebros/ping"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+access-control-allow-origin = "*"
+cache-control = "no-store"
+content-type = "text/plain"

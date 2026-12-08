@@ -1,0 +1,10 @@
+[request]
+method = "POST"
+path = "/api/mp/fartnership/api/presence"
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+content-type = "application/json"

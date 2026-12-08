@@ -1,0 +1,11 @@
+[request]
+method = "GET"
+path = "/api/mp/h%C3%A9llo%20w%C3%B6rld/server?id=teams"
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+cache-control = "no-store"
+content-type = "application/json"

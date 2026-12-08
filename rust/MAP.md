@@ -10,7 +10,7 @@ investigation tools sit outside the server runtime.
 
 | Unit | Status |
 | --- | --- |
-| digdig terrain noise | Implemented and enabled by Rust Anything. Gate matched 1,216 recorded and 49 held-out cases on the first passing run. |
+| digdig terrain noise | Implemented and enabled by Rust Anything. Gate matched 1,216 recorded cases and 47 held-out inputs after extracting the shared sampler. |
 | Server entry point and static HTTP routes | Native HTTP routing in the Axum front door. Replay matched 368 cases, with zero HTTP fallbacks. |
 | Shared WebSocket transport and limits | Native limits cover Rust and proxied WebSockets together. |
 | Blue Wizard Bros WebSocket matchmaking and lockstep | Seven native handlers wired. Frame parity pending. |
@@ -19,7 +19,7 @@ investigation tools sit outside the server runtime.
 | Krillion HTTP and WebSocket rooms | Native routes wired. Recorded guest HTTP behavior matches. WebSocket and signed-in workflows pending parity. |
 | Photon protocol and peers | Value codec and name server peer implemented for 1v1. |
 | 1v1 and Smash Karts Photon servers, external relays, and accounts | 1v1 name server wired with the shared token secret when available. Master, game and relay roles plus all Smash Karts roles fall back. |
-| digdig WebSocket world, maze, and accounts | Open. |
+| digdig WebSocket world, maze, and accounts | Native handler wired for all five modes. Frame and signed-in behavior pending parity. |
 | Fartnership WebSocket rooms and authoritative simulation | Open. |
 | Replay and lift to standalone Rust | Open. |
 
@@ -34,7 +34,7 @@ To start the migration front door directly, run `cargo run --manifest-path rust/
 from the repository root. It uses the existing `HOST` and `PORT` settings.
 
 During the migration, the `RUST_ANYTHING_UNIT_BROS`, `RUST_ANYTHING_UNIT_KART`,
-`RUST_ANYTHING_UNIT_DUCKLINGS`, `RUST_ANYTHING_UNIT_KRILLION`, and
+`RUST_ANYTHING_UNIT_DUCKLINGS`, `RUST_ANYTHING_UNIT_DIGDIG`, `RUST_ANYTHING_UNIT_KRILLION`, and
 `RUST_ANYTHING_UNIT_PHOTON_NAMESERVER` settings accept `original` to route
 that unit to Node. `RUST_ANYTHING_UNIT_HTTP_ROUTES=original` sends all HTTP
 requests back to Node.

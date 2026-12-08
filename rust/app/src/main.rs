@@ -1,4 +1,5 @@
 mod bros;
+mod digdig;
 mod ducklings;
 mod http_routes;
 mod kart;

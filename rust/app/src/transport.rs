@@ -9,7 +9,10 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
-use crate::{bros::Bros, ducklings, http_routes, kart::Kart, krillion::Krillion, original, photon};
+use crate::{
+    bros::Bros, digdig::Digdig, ducklings, http_routes, kart::Kart, krillion::Krillion, original,
+    photon,
+};
 
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 pub const MAX_BUFFERED_BYTES: usize = 256 * 1024;
@@ -29,6 +32,7 @@ pub struct Transport {
     connections: Mutex<HashMap<HeaderValue, usize>>,
     bros: Bros,
     kart: Kart,
+    digdig: Option<Arc<Digdig>>,
     pub(crate) krillion: Option<Arc<Krillion>>,
     nameserver: Option<Arc<photon::Nameserver>>,
 }
@@ -44,6 +48,7 @@ impl Transport {
             connections: Mutex::default(),
             bros: Bros::default(),
             kart: Kart::default(),
+            digdig: enabled("RUST_ANYTHING_UNIT_DIGDIG").then(Digdig::new),
             krillion: enabled("RUST_ANYTHING_UNIT_KRILLION").then(Krillion::new),
             nameserver: enabled("RUST_ANYTHING_UNIT_PHOTON_NAMESERVER")
                 .then(photon::Nameserver::from_env)
@@ -214,6 +219,7 @@ pub async fn route(
         Ducklings(HeaderValue),
         Bros,
         Kart,
+        Digdig(Arc<Digdig>, Option<String>),
         Krillion(Arc<Krillion>, String, Option<String>),
         Photon(
             Arc<photon::Nameserver>,
@@ -234,6 +240,10 @@ pub async fn route(
         SocketRoute::Bros
     } else if KART_GAMES.contains(&game) && enabled("RUST_ANYTHING_UNIT_KART") {
         SocketRoute::Kart
+    } else if game == "digdig"
+        && let Some(digdig) = &transport.digdig
+    {
+        SocketRoute::Digdig(digdig.clone(), http_routes::query(req.uri(), "mode"))
     } else if game == "krillion"
         && let Some(krillion) = &transport.krillion
         && let Some(code) = krillion_code(path)
@@ -292,6 +302,7 @@ pub async fn route(
                     match target {
                         SocketRoute::Bros => transport.bros.serve(&game, socket).await,
                         SocketRoute::Kart => transport.kart.serve(&game, socket).await,
+                        SocketRoute::Digdig(digdig, mode) => digdig.serve(mode, socket).await,
                         SocketRoute::Ducklings(agent) => ducklings::serve(socket, agent).await,
                         SocketRoute::Krillion(krillion, code, key) => {
                             krillion

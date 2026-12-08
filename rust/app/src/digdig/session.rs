@@ -230,6 +230,8 @@ impl Client {
             AccountUpdate::Achievement(account) if account.uuid == current.uuid => {
                 current.gold = account.gold;
                 current.achievements = account.achievements;
+                current.items = account.items;
+                self.refresh_skins();
             }
             _ => {}
         }

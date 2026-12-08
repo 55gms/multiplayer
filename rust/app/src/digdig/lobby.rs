@@ -662,6 +662,12 @@ impl State {
     pub fn account_update(&mut self, id: ClientId, update: AccountUpdate) {
         if let Some(client) = self.clients.get_mut(&id) {
             client.account_update(update);
+            if let Some(digger) = client
+                .digger
+                .and_then(|id| self.lobbies[&client.lobby].world.diggers.get_mut(&id))
+            {
+                digger.skins = client.skins;
+            }
         }
     }
 

@@ -2,9 +2,9 @@
 
 The production target is a standalone Rust multiplayer service compatible with
 the existing HTTP routes, WebSocket clients and 55GMS account integrations. Keep
-the Node implementation as a reference. Production runs the Rust binary
-(`deploy/entry.sh` builds it on the server); Node is only started when a unit
-is set to `original`. The Chromium capture and protocol
+the Node implementation as a reference. Production runs Node: the Rust binary ran it
+briefly on 2026-12-08 but used ~3x Node's CPU under bros WebSocket load, so it
+goes back only once it beats Node on that load. The Chromium capture and protocol
 investigation tools sit outside the server runtime.
 
 ## Migration order

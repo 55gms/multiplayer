@@ -10,12 +10,12 @@ Environment=HOST=127.0.0.1
 Environment=NODE_ENV=production
 Environment=HOME=/root
 # MP_SHARED_SECRET (the same value as 55GMS's) for 55GMS accounts in 1v1.lol.
-# RUST_ANYTHING_UNIT_<NAME>=original sends one unit back to the Node server
-# (see rust/MAP.md); the binary then starts `node .` itself.
 EnvironmentFile=-/etc/gms-multiplayer.env
-# The Rust server, built by deploy/entry.sh for the checked-out release. Node
-# comes from nvm and is only started when a unit is sent back to it.
-ExecStart=/bin/bash -c '. /root/.nvm/nvm.sh >/dev/null 2>&1; exec /root/deploy-mp/multiplayer'
+# Node from nvm. Production went back to Node on 2026-12-08: under bros game
+# load the Rust server used ~3x the CPU with worse tick jitter. To run the Rust
+# server again, point ExecStart at $CURRENT_BIN from deploy/entry.sh, which
+# builds the binary for any release whose unit runs it.
+ExecStart=/bin/bash -c '. /root/.nvm/nvm.sh >/dev/null 2>&1; exec node index.js'
 Restart=always
 RestartSec=2
 # Open matches get up to 10 s to finish their requests after SIGTERM.

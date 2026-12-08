@@ -6,6 +6,7 @@ mod rooms;
 mod wire;
 
 use std::future::{Future, pending};
+use std::io::{ErrorKind, Write};
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -165,11 +166,7 @@ impl Photon {
             let file = std::env::var_os("MP_SECRET_FILE")
                 .filter(|path| !path.is_empty())
                 .unwrap_or_else(|| ".token-secret".into());
-            let key = std::fs::read(Path::new(crate::original::ROOT).join(file)).ok()?;
-            if key.len() < 32 {
-                return None;
-            }
-            key
+            load_secret(Path::new(&file))?
         };
         Some(Self {
             key: hmac::Key::new(hmac::HMAC_SHA256, &key),
@@ -202,6 +199,33 @@ impl Photon {
             return None;
         }
         Some(String::from_utf8_lossy(&URL_SAFE_NO_PAD.decode(id).ok()?).into_owned())
+    }
+}
+
+fn load_secret(file: &Path) -> Option<Vec<u8>> {
+    match std::fs::read(file) {
+        Ok(secret) => (secret.len() >= 32).then_some(secret),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            match options.open(file) {
+                Ok(mut output) => {
+                    let secret: [u8; 32] = rand::random();
+                    output.write_all(&secret).ok()?;
+                    Some(secret.to_vec())
+                }
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                    std::fs::read(file).ok().filter(|secret| secret.len() >= 32)
+                }
+                Err(_) => None,
+            }
+        }
+        Err(_) => None,
     }
 }
 

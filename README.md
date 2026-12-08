@@ -16,7 +16,20 @@ One server for the multiplayer games on [55GMS](https://github.com/55gms/55GMS).
 | Fartnership                          | `/api/mp/fartnership/ws`, `/api/mp/fartnership/api/presence`                              | JSON over WebSocket; rooms by 4-letter code, the game's own world runs here       |
 | Krillion: Puffer Party               | `/api/mp/krillion/rooms`, `/quick-play`, `/rating`, `/activity`, `/rooms/<code>/join`, `/act`, `/ws` | JSON over HTTP and WebSocket (`docs/krillion-party.md`); the game runs here       |
 
-`GET /api/mp/health` reports the games and open connections. Every minute the server logs one `stats` line (connections, rooms, players, bytes).
+`GET /api/mp/health` reports the games and open connections.
+
+## Rust server
+
+```bash
+cargo run --release --locked --manifest-path rust/app/Cargo.toml
+```
+
+The Rust server defaults to `HOST=0.0.0.0` and `PORT=8093`. It handles HTTP,
+WebSocket sessions, and the authoritative game simulations in one process.
+The Fartnership course data is embedded in the executable. The migration
+status and protocol verification coverage are tracked in [rust/MAP.md](rust/MAP.md).
+
+## JavaScript reference
 
 ```bash
 npm ci

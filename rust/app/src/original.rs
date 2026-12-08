@@ -258,7 +258,10 @@ async fn journal_http(
 }
 
 /// Sends the request to the original and passes its answer through. Each call is one fallback.
-pub async fn proxy(State(original): State<Original>, mut req: Request) -> Response {
+pub async fn proxy(State(original): State<Option<Original>>, mut req: Request) -> Response {
+    let Some(original) = original else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     let websocket = is_upgrade(req.headers());
     let upgrade = websocket.then(|| hyper::upgrade::on(&mut req));
     let connection = req

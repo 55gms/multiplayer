@@ -10,8 +10,8 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
 use crate::{
-    bros::Bros, digdig::Digdig, ducklings, http_routes, kart::Kart, krillion::Krillion, original,
-    photon,
+    bros::Bros, digdig::Digdig, ducklings, fartnership, http_routes, kart::Kart,
+    krillion::Krillion, original, photon,
 };
 
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
@@ -33,6 +33,7 @@ pub struct Transport {
     bros: Bros,
     kart: Kart,
     digdig: Option<Arc<Digdig>>,
+    fartnership: Option<Arc<fartnership::Fartnership>>,
     pub(crate) krillion: Option<Arc<Krillion>>,
     photon: Option<Arc<photon::Photon>>,
 }
@@ -49,6 +50,8 @@ impl Transport {
             bros: Bros::default(),
             kart: Kart::default(),
             digdig: enabled("RUST_ANYTHING_UNIT_DIGDIG").then(Digdig::new),
+            fartnership: enabled("RUST_ANYTHING_UNIT_FARTNERSHIP")
+                .then(fartnership::Fartnership::new),
             krillion: enabled("RUST_ANYTHING_UNIT_KRILLION").then(Krillion::new),
             photon: (enabled("RUST_ANYTHING_UNIT_PHOTON")
                 && enabled("RUST_ANYTHING_UNIT_PHOTON_NAMESERVER"))
@@ -56,6 +59,21 @@ impl Transport {
             .flatten()
             .map(Arc::new),
         }
+    }
+
+    pub fn needs_original(&self) -> bool {
+        self.photon.is_none()
+            || self.krillion.is_none()
+            || self.digdig.is_none()
+            || self.fartnership.is_none()
+            || [
+                "RUST_ANYTHING_UNIT_BROS",
+                "RUST_ANYTHING_UNIT_KART",
+                "RUST_ANYTHING_UNIT_DUCKLINGS",
+                "RUST_ANYTHING_UNIT_HTTP_ROUTES",
+            ]
+            .iter()
+            .any(|name| !enabled(name))
     }
 
     pub fn start_stats(self: &Arc<Self>) {
@@ -83,6 +101,9 @@ impl Transport {
                 );
                 if let Some(krillion) = &transport.krillion {
                     games.insert("krillion".into(), krillion.stats());
+                }
+                if let Some(fartnership) = &transport.fartnership {
+                    games.insert("fartnership".into(), fartnership.stats());
                 }
                 if let Some(photon) = &transport.photon {
                     games.insert("1v1".into(), photon.stats("1v1"));
@@ -228,6 +249,7 @@ pub async fn route(
         Bros,
         Kart,
         Digdig(Arc<Digdig>, Option<String>),
+        Fartnership(Arc<fartnership::Fartnership>),
         Krillion(Arc<Krillion>, String, Option<String>),
         Photon(Arc<photon::Photon>, Box<photon::Endpoint>),
     }
@@ -247,6 +269,10 @@ pub async fn route(
         && let Some(digdig) = &transport.digdig
     {
         SocketRoute::Digdig(digdig.clone(), http_routes::query(req.uri(), "mode"))
+    } else if game == "fartnership"
+        && let Some(app) = &transport.fartnership
+    {
+        SocketRoute::Fartnership(app.clone())
     } else if game == "krillion"
         && let Some(krillion) = &transport.krillion
         && let Some(code) = krillion_code(path)
@@ -271,17 +297,20 @@ pub async fn route(
     let (mut parts, _) = req.into_parts();
     match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
         Ok(upgrade) => {
-            let (upgrade, buffer) = if matches!(target, SocketRoute::Photon(..)) {
-                (
+            let (upgrade, buffer, message_limit) = match target {
+                SocketRoute::Photon(..) => (
                     upgrade.protocols([photon::SUBPROTOCOL]),
                     photon::WRITE_LIMIT,
-                )
-            } else {
-                (upgrade, MAX_BUFFERED_BYTES)
+                    MAX_MESSAGE_BYTES,
+                ),
+                SocketRoute::Fartnership(..) => {
+                    (upgrade, fartnership::MAX_BUFFERED, fartnership::MAX_PAYLOAD)
+                }
+                _ => (upgrade, MAX_BUFFERED_BYTES, MAX_MESSAGE_BYTES),
             };
             upgrade
-                .max_message_size(MAX_MESSAGE_BYTES)
-                .max_frame_size(MAX_MESSAGE_BYTES)
+                .max_message_size(message_limit)
+                .max_frame_size(message_limit)
                 .max_write_buffer_size(buffer)
                 .write_buffer_size(0)
                 .on_upgrade(move |socket| async move {
@@ -290,6 +319,7 @@ pub async fn route(
                         SocketRoute::Bros => transport.bros.serve(&game, socket).await,
                         SocketRoute::Kart => transport.kart.serve(&game, socket).await,
                         SocketRoute::Digdig(digdig, mode) => digdig.serve(mode, socket).await,
+                        SocketRoute::Fartnership(app) => app.serve(socket).await,
                         SocketRoute::Ducklings(agent) => ducklings::serve(socket, agent).await,
                         SocketRoute::Krillion(krillion, code, key) => {
                             krillion

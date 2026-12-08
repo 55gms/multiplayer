@@ -1,6 +1,7 @@
 mod bros;
 mod digdig;
 mod ducklings;
+mod fartnership;
 mod http_routes;
 mod kart;
 mod krillion;
@@ -18,8 +19,12 @@ use original::shutdown_signal;
 #[tokio::main]
 async fn main() {
     original::report_fallbacks();
-    let original = original::Original::start().await;
     let transport = Arc::new(transport::Transport::new());
+    let original = if transport.needs_original() {
+        Some(original::Original::start().await)
+    } else {
+        None
+    };
     transport.start_stats();
     let app = units::router()
         .with_state(original.clone())
@@ -56,5 +61,7 @@ async fn main() {
             tokio::time::sleep(std::time::Duration::from_secs(10)).await;
         } => {}
     }
-    original.stop();
+    if let Some(original) = original {
+        original.stop();
+    }
 }

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import test from "node:test";
+import { WebSocketServer } from "ws";
 import { ActorProp, Cache, Err, Ev, GameProp, MsgType, Op, Param, Receivers } from "../../src/photon/codes.js";
 import { Hashtable, Raw, Reader, StringArray, T, Writer, byte } from "../../src/photon/protocol18.js";
 import { ClientCipher, ServerCipher } from "../../games/digdig/cipher.js";
@@ -204,6 +206,86 @@ for (const game of ["1v1", "smashkarts"]) {
     })
   ));
 }
+
+test("1v1 remote matchmaking and game relay match Node with a loopback Photon server", { timeout: 15_000 }, async (t) => {
+  const upstream = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(upstream, "listening");
+  t.after(async () => {
+    for (const client of upstream.clients) client.terminate();
+    await new Promise((resolve) => upstream.close(resolve));
+  });
+  const upstreamBase = `ws://127.0.0.1:${upstream.address().port}`;
+  const seen = [];
+  const event = photonFrame(MsgType.Event, 42, [[Param.Data, new Raw(Uint8Array.of(T.Int2, 7, 0))]]);
+  upstream.on("connection", (socket, request) => {
+    socket.on("error", () => {});
+    socket.on("message", (data, binary) => {
+      const role = request.url.split("?")[0];
+      const op = data[2];
+      if (data[1] !== MsgType.Operation) return;
+      const params = new Reader(data, 3).params();
+      seen.push({ role, op, params, binary, protocol: socket.protocol, origin: request.headers.origin });
+      const reply = (entries) => socket.send(new Writer().byte(MAGIC).byte(MsgType.OperationResponse)
+        .byte(op).short(0).value(null).params(new Map(entries)).finish());
+      if (role === "/ns" && op === Op.Authenticate) {
+        reply([[Param.Address, `${upstreamBase}/master`], [Param.Token, "name-server-token"]]);
+      } else if (role === "/master" && op === Op.Authenticate) {
+        reply([[Param.Token, "master-token"], [Param.UserId, "upstream-user"]]);
+      } else if (role === "/master" && op === Op.JoinRandomGame) {
+        reply([[Param.Address, `${upstreamBase}/game`], [Param.RoomName, "upstream-room"], [Param.Token, "game-token"]]);
+      } else if (role === "/game" && op === Op.Authenticate) {
+        reply([[Param.UserId, "upstream-user"]]);
+      } else if (role === "/game" && op === Op.RaiseEvent) {
+        socket.send(event);
+      }
+    });
+  });
+
+  async function relayScenario(base) {
+    const offset = seen.length;
+    const master = await open(base, "/api/mp/1v1/master?name=Alice", ["GpBinaryV18"]);
+    const auth = await operation(master, Op.Authenticate, [
+      [Param.UserId, "Alice"], [Param.ApplicationId, "test-app"], [Param.AppVersion, "test-version"],
+    ]);
+    assert.equal(auth.status, Err.Ok);
+    const found = await operation(master, Op.JoinRandomGame);
+    assert.equal(found.status, Err.Ok, found.message);
+    assert.equal(found.params.get(Param.RoomName), "upstream-room");
+    const target = new URL(found.params.get(Param.Address));
+    assert.equal(target.host, new URL(base).host);
+    assert.equal(target.pathname, "/api/mp/1v1/remote");
+    assert.match(target.searchParams.get("ticket"), /^[\w-]+$/);
+
+    const game = await open(base, target.pathname + target.search, ["GpBinaryV18"]);
+    const gameAuth = await operation(game, Op.Authenticate, [
+      [Param.Token, "client-token"], [Param.UserId, "Alice"], [Param.AppVersion, "test-version"],
+    ]);
+    assert.equal(gameAuth.status, Err.Ok);
+    game.send(photonFrame(MsgType.Operation, Op.RaiseEvent, [[Param.Code, byte(42)]]));
+    assert.deepEqual((await readPhoton(game, MsgType.Event, 42)).data, event);
+    game.close();
+    master.close();
+
+    const trace = seen.slice(offset);
+    assert.deepEqual(trace.map(({ role, op }) => [role, op]), [
+      ["/ns", Op.Authenticate], ["/master", Op.Authenticate], ["/master", Op.JoinRandomGame],
+      ["/game", Op.Authenticate], ["/game", Op.RaiseEvent],
+    ]);
+    assert.equal(trace[0].params.get(Param.Nickname), "Parity Relay");
+    assert.equal(trace[0].params.get(Param.Region), "eu");
+    assert.equal(trace[1].params.get(Param.Token), "name-server-token");
+    assert.equal(trace[3].params.get(Param.Token), "game-token");
+    assert.equal(trace[3].params.get(Param.UserId), "upstream-user");
+    assert.equal(trace[3].params.get(Param.AppVersion), "test-version");
+    assert.ok(trace.every(({ binary, protocol, origin }) => binary && protocol === "GpBinaryV18" && origin === "https://55gms.com"));
+    return trace;
+  }
+
+  await withServers(t, async ({ js, rust }) => {
+    const expected = await relayScenario(js);
+    assert.deepEqual(await relayScenario(rust), expected);
+  }, { MP_1V1_REMOTE_URL: `${upstreamBase}/ns`, MP_1V1_REMOTE_NAME: "Parity Relay", MP_1V1_REMOTE_REGION: "eu" });
+});
 
 function digdigMessage(cipher, seq, code, payload = []) {
   const body = Buffer.from([0, ...varint(seq), ...varint(code), ...payload]);

@@ -94,10 +94,11 @@ function readInts(reader, count) {
   return result;
 }
 
-async function duelTick(socket, expected) {
+async function duelTick(socket, expected, after = 0) {
   const wanted = Buffer.from(expected);
   const { data } = await socket.next(
-    (frame) => isBrosType(frame, 0) && frame.data.subarray(8).equals(wanted),
+    (frame) => isBrosType(frame, 0) && frame.data.length === 16
+      && frame.data.readInt32LE(4) > after && frame.data.subarray(8).equals(wanted),
   );
   const frame = data.readInt32LE(4);
   assert.ok(frame > 0);
@@ -137,8 +138,7 @@ async function duel(base, game) {
 
     b.close();
     const disconnected = bySide(inputA, [0, 0, 0, 0]);
-    const afterLeave = await duelTick(a, disconnected);
-    assert.ok(afterLeave.frame > tickA.frame);
+    const afterLeave = await duelTick(a, disconnected, tickA.frame);
     return {
       players: inPlayerOrder(playersA.map(({ id, side, ...player }) => player)),
       inputs: inPlayerOrder(tickA.bySide),

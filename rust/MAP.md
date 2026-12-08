@@ -17,8 +17,8 @@ investigation tools sit outside the server runtime.
 | Kart Bros and Bike Bros session server | Two native handlers wired. Frame parity pending. |
 | Ducklings WebSocket relay | Native relay wired. Upstream behavior pending verification. |
 | Krillion HTTP and WebSocket rooms | Native routes wired. Recorded guest HTTP behavior matches. WebSocket and signed-in workflows pending parity. |
-| Photon protocol and peers | Value codec and name server peer implemented for 1v1. |
-| 1v1 and Smash Karts Photon servers, external relays, and accounts | 1v1 name server wired with the shared token secret when available. Master, game and relay roles plus all Smash Karts roles fall back. |
+| Photon protocol and peers | Native value codec and peer transport wired for both games. |
+| 1v1 and Smash Karts Photon servers, external relays, and accounts | Native naming, matchmaking, room operations, relays and result reporting wired. WebSocket and upstream parity pending. |
 | digdig WebSocket world, maze, and accounts | Native handler wired for all five modes. Frame and signed-in behavior pending parity. |
 | Fartnership WebSocket rooms and authoritative simulation | Open. |
 | Replay and lift to standalone Rust | Open. |
@@ -35,6 +35,6 @@ from the repository root. It uses the existing `HOST` and `PORT` settings.
 
 During the migration, the `RUST_ANYTHING_UNIT_BROS`, `RUST_ANYTHING_UNIT_KART`,
 `RUST_ANYTHING_UNIT_DUCKLINGS`, `RUST_ANYTHING_UNIT_DIGDIG`, `RUST_ANYTHING_UNIT_KRILLION`, and
-`RUST_ANYTHING_UNIT_PHOTON_NAMESERVER` settings accept `original` to route
+`RUST_ANYTHING_UNIT_PHOTON` settings accept `original` to route
 that unit to Node. `RUST_ANYTHING_UNIT_HTTP_ROUTES=original` sends all HTTP
 requests back to Node.

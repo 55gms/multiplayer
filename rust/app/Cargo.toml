@@ -18,6 +18,7 @@ hyper = "1"
 hyper-util = { version = "0.1", features = ["tokio"] }
 indexmap = "2"
 rand = "0.9"
+regex = "1"
 reqwest = { version = "0.12.4", default-features = false, features = ["json", "rustls-tls-native-roots"] }
 ring = "0.17"
 serde_json = { version = "1", features = ["preserve_order"] }

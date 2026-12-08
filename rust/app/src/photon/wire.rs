@@ -17,6 +17,7 @@ pub enum Value {
     Objects(Vec<Value>),
     Bytes(Vec<u8>),
     Strings(Vec<String>),
+    Bools(Vec<bool>),
     Ints(Vec<i32>),
     Raw(Vec<u8>),
 }
@@ -30,7 +31,30 @@ impl Value {
         }
     }
 
-    fn key(&self) -> String {
+    pub fn int(&self) -> Option<i32> {
+        match self {
+            Self::Byte(value) => Some(i32::from(*value)),
+            Self::Short(value) => Some(i32::from(*value)),
+            Self::Int(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    pub fn table(&self) -> Option<&Table> {
+        if let Self::Table(table) = self {
+            Some(table)
+        } else {
+            None
+        }
+    }
+
+    pub fn encoded(&self) -> Vec<u8> {
+        let mut writer = Writer::new(&[]);
+        writer.value(self);
+        writer.finish()
+    }
+
+    pub fn key(&self) -> String {
         match self {
             Self::Byte(value) => format!("b:{value}"),
             Self::Short(value) => format!("s:{value}"),
@@ -61,6 +85,7 @@ impl Value {
             Self::Bytes(values) => array_key(values),
             Self::Strings(values) => array_key(values),
             Self::Ints(values) => array_key(values),
+            Self::Bools(values) => array_key(values),
         }
     }
 
@@ -113,6 +138,12 @@ fn array_key<T: ToString>(values: &[T]) -> String {
 }
 
 pub type Params = IndexMap<u8, Value>;
+pub type RawParams = IndexMap<u8, Vec<u8>>;
+pub type Table = IndexMap<String, (Value, Value)>;
+
+pub fn table_set(table: &mut Table, key: Value, value: Value) {
+    table.insert(key.key(), (key, value));
+}
 
 #[derive(Debug)]
 pub enum Error {
@@ -139,6 +170,7 @@ type Result<T> = std::result::Result<T, Error>;
 
 const DEPTH_LIMIT: u8 = 32;
 
+#[derive(Clone)]
 pub struct Reader<'a> {
     bytes: &'a [u8],
     pos: usize,
@@ -411,6 +443,22 @@ impl<'a> Reader<'a> {
         }
         Ok(params)
     }
+
+    pub fn read_value(&mut self) -> Result<Value> {
+        self.value(0)
+    }
+
+    pub fn raw_params(&mut self) -> Result<RawParams> {
+        let count = self.byte()?;
+        let mut params = RawParams::with_capacity(usize::from(count));
+        for _ in 0..count {
+            let key = self.byte()?;
+            let start = self.pos;
+            self.skip_value(0)?;
+            params.insert(key, self.bytes[start..self.pos].to_owned());
+        }
+        Ok(params)
+    }
 }
 
 pub struct Writer(Vec<u8>);
@@ -518,6 +566,18 @@ impl Writer {
                     self.length_bytes(value.as_bytes());
                 }
             }
+            Value::Bools(values) => {
+                self.0.push(66);
+                self.unsigned(values.len() as u64);
+                for chunk in values.chunks(8) {
+                    self.0.push(
+                        chunk
+                            .iter()
+                            .enumerate()
+                            .fold(0, |bits, (index, &value)| bits | (u8::from(value) << index)),
+                    );
+                }
+            }
             Value::Ints(values) => {
                 self.0.push(73);
                 self.unsigned(values.len() as u64);
@@ -530,10 +590,18 @@ impl Writer {
     }
 
     pub fn params(&mut self, values: &Params) {
-        self.0.push(values.len() as u8);
+        self.params_and_raw(values, &RawParams::new());
+    }
+
+    pub fn params_and_raw(&mut self, values: &Params, raw: &RawParams) {
+        self.0.push(values.len().wrapping_add(raw.len()) as u8);
         for (key, value) in values {
             self.0.push(*key);
             self.value(value);
+        }
+        for (key, bytes) in raw {
+            self.0.push(*key);
+            self.0.extend_from_slice(bytes);
         }
     }
 }

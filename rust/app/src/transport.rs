@@ -34,7 +34,7 @@ pub struct Transport {
     kart: Kart,
     digdig: Option<Arc<Digdig>>,
     pub(crate) krillion: Option<Arc<Krillion>>,
-    nameserver: Option<Arc<photon::Nameserver>>,
+    photon: Option<Arc<photon::Photon>>,
 }
 
 pub struct Connection {
@@ -50,14 +50,18 @@ impl Transport {
             kart: Kart::default(),
             digdig: enabled("RUST_ANYTHING_UNIT_DIGDIG").then(Digdig::new),
             krillion: enabled("RUST_ANYTHING_UNIT_KRILLION").then(Krillion::new),
-            nameserver: enabled("RUST_ANYTHING_UNIT_PHOTON_NAMESERVER")
-                .then(photon::Nameserver::from_env)
-                .flatten()
-                .map(Arc::new),
+            photon: (enabled("RUST_ANYTHING_UNIT_PHOTON")
+                && enabled("RUST_ANYTHING_UNIT_PHOTON_NAMESERVER"))
+            .then(photon::Photon::from_env)
+            .flatten()
+            .map(Arc::new),
         }
     }
 
     pub fn start_stats(self: &Arc<Self>) {
+        if let Some(photon) = &self.photon {
+            photon.start_sweep();
+        }
         let transport = Arc::downgrade(self);
         let period = Duration::from_secs(60);
         tokio::spawn(async move {
@@ -79,6 +83,10 @@ impl Transport {
                 );
                 if let Some(krillion) = &transport.krillion {
                     games.insert("krillion".into(), krillion.stats());
+                }
+                if let Some(photon) = &transport.photon {
+                    games.insert("1v1".into(), photon.stats("1v1"));
+                    games.insert("smashkarts".into(), photon.stats("smashkarts"));
                 }
                 let timestamp = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
@@ -221,12 +229,7 @@ pub async fn route(
         Kart,
         Digdig(Arc<Digdig>, Option<String>),
         Krillion(Arc<Krillion>, String, Option<String>),
-        Photon(
-            Arc<photon::Nameserver>,
-            String,
-            Option<String>,
-            Option<String>,
-        ),
+        Photon(Arc<photon::Photon>, Box<photon::Endpoint>),
     }
     let target = if game == "ducklings" && enabled("RUST_ANYTHING_UNIT_DUCKLINGS") {
         let agent = req
@@ -253,29 +256,13 @@ pub async fn route(
             code.to_owned(),
             http_routes::query(req.uri(), "key"),
         )
-    } else if game == "1v1"
-        && path.split('/').next() == Some("ns")
-        && let Some(nameserver) = &transport.nameserver
+    } else if let Some(photon) = &transport.photon
+        && let Some(endpoint) = photon.endpoint(game, path, ip.to_str().unwrap_or_default(), &req)
     {
-        let host = req
-            .headers()
-            .get("x-forwarded-host")
-            .filter(|value| !value.is_empty())
-            .or_else(|| req.headers().get(header::HOST))
-            .and_then(|value| value.to_str().ok())
-            .filter(|host| !host.is_empty())
-            .unwrap_or("localhost")
-            .split(',')
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .to_owned();
-        SocketRoute::Photon(
-            nameserver.clone(),
-            host,
-            http_routes::query(req.uri(), "gms"),
-            http_routes::query(req.uri(), "name"),
-        )
+        if matches!(endpoint, photon::Endpoint::Rejected) {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        SocketRoute::Photon(photon.clone(), Box::new(endpoint))
     } else {
         req.extensions_mut().insert(Arc::new(connection));
         return next.run(req).await;
@@ -314,8 +301,8 @@ pub async fn route(
                                 )
                                 .await
                         }
-                        SocketRoute::Photon(nameserver, host, gms, name) => {
-                            nameserver.serve(socket, host, gms, name).await
+                        SocketRoute::Photon(photon, endpoint) => {
+                            photon.serve(*endpoint, socket).await
                         }
                     }
                 })

@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/api/mp/health/h%C3%A9llo%20w%C3%B6rld?x=1"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+cache-control = "no-store"
+content-type = "application/json"

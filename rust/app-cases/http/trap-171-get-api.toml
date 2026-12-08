@@ -1,0 +1,7 @@
+[request]
+method = "GET"
+path = "/api/mp/digdig/h%C3%A9llo%20w%C3%B6rld?id=ffa"
+
+[response]
+status = 404
+optional_headers = []

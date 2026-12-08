@@ -1,0 +1,11 @@
+[request]
+method = "GET"
+path = "/api/mp/health"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+cache-control = "no-store"
+content-type = "application/json"

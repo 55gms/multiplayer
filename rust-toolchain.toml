@@ -1,0 +1,5 @@
+# The production deploy (deploy/entry.sh) builds the Rust server with this
+# toolchain; rustup installs it on first use.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"

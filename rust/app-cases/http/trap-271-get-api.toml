@@ -1,0 +1,11 @@
+[request]
+method = "GET"
+path = "/api/mp/e%CC%81"
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+cache-control = "no-store"
+content-type = "application/json"

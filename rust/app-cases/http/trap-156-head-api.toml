@@ -1,0 +1,12 @@
+[request]
+method = "HEAD"
+path = "/api/mp/wrestlebros/ping?region=h%C3%A9llo%20w%C3%B6rld"
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+access-control-allow-origin = "*"
+cache-control = "no-store"
+content-type = "text/plain"

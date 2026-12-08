@@ -25,6 +25,14 @@ jobs:
         run: |
           for f in $(git ls-files '*.js' '*.mjs'); do node --check "$f"; done
           bash -n deploy/entry.sh
+      # Production runs the Rust server, built on the box by deploy/entry.sh
+      # with the toolchain in rust-toolchain.toml; a release that does not
+      # compile stops here instead of there.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/app
+      - name: Rust build check
+        run: cargo check --locked --manifest-path rust/app/Cargo.toml
       - id: sha
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
@@ -47,5 +55,5 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
             "root@$DEPLOY_HOST" "$REQUEST"

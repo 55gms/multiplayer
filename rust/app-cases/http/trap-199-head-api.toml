@@ -1,0 +1,10 @@
+[request]
+method = "HEAD"
+path = "/api/mp/kartbros/h%C3%A9llo%20w%C3%B6rld?region=da"
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+content-type = "text/plain"

@@ -1,0 +1,10 @@
+[request]
+method = "HEAD"
+path = "/api/mp/footballbros/%F0%9F%91%8D%F0%9F%8F%BD%20thumbs?region=ea"
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+content-type = "text/plain"

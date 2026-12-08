@@ -1,0 +1,33 @@
+{
+  "unit": "games/digdig/terrain.js",
+  "files": 2,
+  "fingerprint": "ea1bc5c1ede18d31",
+  "loosened": {
+    "float_tolerance": null,
+    "ignore_key_order": false,
+    "messages": false
+  },
+  "cases": 1216,
+  "cases_hash": "20be1149bcb167e3",
+  "coverage": {
+    "lines": 188,
+    "reached": 103,
+    "files": [
+      {
+        "file": "games/digdig/maze.js",
+        "lines": 82,
+        "reached": 21,
+        "missed": "16-22, 28-75, 82-87"
+      },
+      {
+        "file": "games/digdig/terrain.js",
+        "lines": 106,
+        "reached": 82,
+        "missed": "94-117"
+      }
+    ]
+  },
+  "generated": 1216,
+  "dropped": 0,
+  "inapplicable": 0
+}

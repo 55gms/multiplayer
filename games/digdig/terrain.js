@@ -1,3 +1,9 @@
+// >>> rust-anything: noise-rs is on. `rust-anything disable ../../rust/noise-rs` removes this block.
+// @ts-ignore
+const __rustAnything_noise_rs = ((p) => p && p.env.RUST_ANYTHING_MODE !== 'old' && p.env.RUST_ANYTHING_UNIT_NOISE !== 'original' && (() => { try { const m = p.getBuiltinModule('node:module'); const at = p.getBuiltinModule('node:path').join(import.meta.dirname, "../../rust/noise-rs/index.cjs"); return m.createRequire(at)(at) } catch (e) { if (p.env.RUST_ANYTHING_MODE === 'new') throw e } })())(globalThis.process)
+// @ts-ignore
+if (__rustAnything_noise_rs) { noise = __rustAnything_noise_rs.noise }
+// <<< rust-anything: noise-rs
 // The digdig.io map, worked out from client build 2749f7ba (f846, f601). The
 // client draws every tile from this, so the server must agree with it exactly:
 // floats are rounded to 32 bits at the same steps as the client.

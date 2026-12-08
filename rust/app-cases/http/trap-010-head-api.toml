@@ -1,0 +1,11 @@
+[request]
+method = "HEAD"
+path = "/api/h%C3%A9llo%20w%C3%B6rld/soccerbros/ping?region=ea"
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+cache-control = "no-store"
+content-type = "application/json"

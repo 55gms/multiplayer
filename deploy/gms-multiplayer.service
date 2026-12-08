@@ -13,7 +13,7 @@ Environment=HOME=/root
 EnvironmentFile=-/etc/gms-multiplayer.env
 # Node from nvm. Production went back to Node on 2026-12-08: under bros game
 # load the Rust server used ~3x the CPU with worse tick jitter. To run the Rust
-# server again, point ExecStart at /root/deploy-mp/multiplayer; deploy/entry.sh
+# server again, point ExecStart at $CURRENT_BIN from deploy/entry.sh, which
 # builds the binary for any release whose unit runs it.
 ExecStart=/bin/bash -c '. /root/.nvm/nvm.sh >/dev/null 2>&1; exec node index.js'
 Restart=always

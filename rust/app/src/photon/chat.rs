@@ -20,7 +20,7 @@ use tokio::time::Instant;
 
 use super::game::{self, GameMode};
 use super::wire::{Params, RawParams, Value};
-use super::{Account, BUILD_446, Gms, Peer, Photon, address, response, uuid};
+use super::{Account, Gms, Peer, Photon, address, response, uuid};
 
 const SEND_PRIVATE: u8 = 3;
 const UPDATE_STATUS: u8 = 5;
@@ -228,14 +228,13 @@ impl Peer {
             .unwrap_or_else(|| format!("guest:{}", uuid()));
         self.chat_uuid = (!user.starts_with("guest:")).then(|| user.clone());
         self.game.user_id = user.clone();
-        self.game.build = BUILD_446;
         self.auth = account;
         self.authenticated = true;
         let mut values = Params::from([
             (225, Value::String(user.clone())),
             (
                 221,
-                Value::String(self.photon.issue(&format!("chat:{user}"), BUILD_446)),
+                Value::String(self.photon.issue(&format!("chat:{user}"))),
             ),
         ]);
         if self.context.role == super::Role::Name {

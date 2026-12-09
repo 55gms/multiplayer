@@ -22,8 +22,8 @@ const RPC_EVENT: u8 = 200;
 const MAX_BUILDS: u32 = 5000;
 const MAX_SECONDS: u64 = 3600;
 
-/// RPC indices of one game build (docs/1v1-match-events.md): the hit
-/// (shooter -> victim's view), the death ([dead, killer] from the dead
+/// RPC indices as build 4.46 sends them (docs/1v1-match-events.md): the
+/// hit (shooter -> victim's view), the death ([dead, killer] from the dead
 /// player), the shot and a building placed.
 struct Rpcs {
     take_hit: i64,
@@ -34,24 +34,13 @@ struct Rpcs {
     readable: &'static [&'static str],
 }
 
-const RPCS_3800: Rpcs = Rpcs {
-    take_hit: 7,
-    died: 24,
-    shot: 17,
-    build: 34,
-    readable: &["1v1", "1v1_Competitive"],
-};
-const RPCS_446: Rpcs = Rpcs {
+const RPC: Rpcs = Rpcs {
     take_hit: 28,
     died: 21,
     shot: 11,
     build: 6,
     readable: &["1v1_Competitive"],
 };
-
-fn rpcs(build: &str) -> &'static Rpcs {
-    if build == super::BUILD_446 { &RPCS_446 } else { &RPCS_3800 }
-}
 const HIT_WINDOW_MS: u64 = 15_000;
 const SHOT_BEFORE_HIT_MS: u64 = 2_000;
 const MAX_HITS_PER_SECOND: u32 = 15;
@@ -64,7 +53,6 @@ pub(super) struct MatchMeta<'a> {
     pub created: u64,
     pub mode: Option<&'a str>,
     pub rated: bool,
-    pub build: &'a str,
 }
 
 struct HitRate {
@@ -141,7 +129,6 @@ impl Referee {
     pub(super) fn on_event(
         &mut self,
         room_name: &str,
-        build: &str,
         actor: i32,
         code: u8,
         data: Option<&Value>,
@@ -153,7 +140,7 @@ impl Referee {
             return;
         };
         let time = now();
-        let rpc = rpcs(build);
+        let rpc = &RPC;
         match byte_keyed(table, 5).and_then(integer) {
             Some(index) if index == rpc.shot => {
                 self.shots.insert(actor, time);
@@ -277,7 +264,7 @@ impl Referee {
         }
         let mode = meta
             .mode
-            .filter(|mode| rpcs(meta.build).readable.contains(mode))?;
+            .filter(|mode| RPC.readable.contains(mode))?;
         let mut actors: Vec<_> = self.players.keys().copied().collect();
         actors.sort_unstable();
         let &[a, b] = actors.as_slice() else {
@@ -371,7 +358,6 @@ fn nr(params: &Params, key: u8) -> Option<i32> {
 
 struct RemoteRoom {
     name: String,
-    build: &'static str,
     created: u64,
     own: i32,
     props: Table,
@@ -388,7 +374,6 @@ impl RemoteRoom {
                     created: self.created,
                     mode: mode_from(&self.props),
                     rated: false,
-                    build: self.build,
                 },
                 actor,
             )
@@ -417,7 +402,6 @@ impl RemoteRoom {
                 created: self.created,
                 mode: mode_from(&self.props),
                 rated: false,
-                build: self.build,
             },
             props.unwrap_or(&Value::Null),
             self.actors
@@ -433,20 +417,18 @@ impl RemoteRoom {
 /// An observer on a remote relay's own messages and its upstream messages.
 pub(super) struct RemoteReferee {
     uuid: String,
-    build: &'static str,
     room: Option<RemoteRoom>,
     asked: Option<String>,
 }
 
 impl RemoteReferee {
-    pub(super) fn new(uuid: Option<&str>, build: &'static str) -> Option<Self> {
+    pub(super) fn new(uuid: Option<&str>) -> Option<Self> {
         let uuid = uuid.filter(|uuid| !uuid.is_empty())?;
         if !accounts_enabled() {
             return None;
         }
         Some(Self {
             uuid: uuid.to_owned(),
-            build,
             room: None,
             asked: None,
         })
@@ -501,7 +483,6 @@ impl RemoteReferee {
         }
         let mut room = RemoteRoom {
             name: format!("remote:{name}"),
-            build: self.build,
             created: now(),
             own,
             props: Table::new(),
@@ -534,7 +515,7 @@ impl RemoteReferee {
                 if params.get(&EVENT_CODE).and_then(integer) == Some(i64::from(RPC_EVENT)) {
                     room.actors.insert(room.own);
                     room.referee
-                        .on_event(&room.name, room.build, room.own, RPC_EVENT, params.get(&EVENT_DATA));
+                        .on_event(&room.name, room.own, RPC_EVENT, params.get(&EVENT_DATA));
                 }
             }
             OP_PROPERTIES => {
@@ -584,7 +565,7 @@ impl RemoteReferee {
             match *code {
                 RPC_EVENT if room.actors.contains(&sender) => {
                     room.referee
-                        .on_event(&room.name, room.build, sender, RPC_EVENT, params.get(&EVENT_DATA));
+                        .on_event(&room.name, sender, RPC_EVENT, params.get(&EVENT_DATA));
                 }
                 EVENT_JOIN => {
                     room.actors.insert(sender);

@@ -39,8 +39,6 @@ pub struct Identity<'a> {
     pub address: &'a str,
     pub game: GameMode,
     pub remote_enabled: bool,
-    // The client's game build: rooms, searches and lists never mix builds.
-    pub build: &'static str,
 }
 
 #[derive(Default)]
@@ -156,9 +154,9 @@ impl Master {
         event(226, &Params::from(fields))
     }
 
-    fn game_list(&self, lobby: &str, build: &str) -> Value {
+    fn game_list(&self, lobby: &str) -> Value {
         let mut list = Table::new();
-        for room in self.registry.visible_rooms(lobby, build) {
+        for room in self.registry.visible_rooms(lobby) {
             table_set(
                 &mut list,
                 Value::String(room.name.clone()),
@@ -197,7 +195,6 @@ impl Master {
         }
         let room = self.registry.create(name, now)?;
         room.creator_ip = Some(identity.ip.to_owned());
-        room.build = identity.build;
         client.pending_room = Some((room.name.clone(), room.serial));
         Ok(room)
     }
@@ -239,7 +236,6 @@ impl Master {
                 &search.sql,
                 now,
                 rating(identity, mode),
-                identity.build,
             )
         } else {
             let party = if search.party.is_empty() {
@@ -254,7 +250,6 @@ impl Master {
                 &search.lobby,
                 &search.sql,
                 now,
-                identity.build,
                 |room| {
                     if one {
                         !room.ranked && room.has_space_for_all(&party, now)
@@ -330,7 +325,7 @@ impl Master {
                 client.lobby = Some(lobby.to_owned());
                 Answer::Frames(vec![
                     response(3, op, 0, None, &Params::new()),
-                    event(230, &Params::from([(222, self.game_list(lobby, identity.build))])),
+                    event(230, &Params::from([(222, self.game_list(lobby))])),
                 ])
             }
             LEAVE_LOBBY => {
@@ -380,10 +375,9 @@ impl Master {
                     .then_some(mode)
                     .flatten()
                     .filter(|mode| mode.ends_with("_Competitive"));
-                let build = identity.build;
                 let key = ranked_mode.as_ref().map_or_else(
-                    || format!("{build}|{lobby}|{sql_text}|{key_parts:?}"),
-                    |mode| format!("{build}|ranked|{lobby}|{mode}"),
+                    || format!("{lobby}|{sql_text}|{key_parts:?}"),
+                    |mode| format!("ranked|{lobby}|{mode}"),
                 );
                 if ranked_mode.is_some()
                     && let Some(refusal) = self.ranked_refusal(identity, now)
@@ -481,10 +475,6 @@ impl Master {
             JOIN_GAME => {
                 let name = text(&params, ROOM_NAME).unwrap_or_default();
                 let room = if let Some(existing) = self.registry.get(name) {
-                    // A room of the other build is not there for this client.
-                    if existing.build != identity.build {
-                        return Answer::error(op, 32758, "Game does not exist");
-                    }
                     if existing.ranked
                         && let Some(refusal) = self.ranked_refusal(identity, now)
                     {

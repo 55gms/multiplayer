@@ -7,7 +7,7 @@ import { authenticate } from "./nameserver.js";
 import { registry, int } from "./rooms.js";
 import { isOnline, roomOf } from "./presence.js";
 import { log } from "../../src/log.js";
-import { REMOTE, openRemoteMaster } from "./remote.js";
+import { remoteEnabled, openRemoteMaster } from "./remote.js";
 
 const lobbyPeers = new Set();
 
@@ -261,7 +261,7 @@ export function masterOp(peer, opCode, params, rawParams, buf) {
       const room = find();
       if (room) return answer(room, 0);
       if (!creatorPending(key, peer, waitMs)) {
-        if (ranked || party.length > 1 || !REMOTE.enabled || !buf) return answer(null, 0);
+        if (ranked || party.length > 1 || !remoteEnabled(peer.state.build) || !buf) return answer(null, 0);
         peer.state.searching = true;
         return goRemote(peer, buf, answer);
       }

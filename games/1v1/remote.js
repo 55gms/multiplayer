@@ -56,6 +56,10 @@ export const REMOTE = {
 };
 
 const CONNECT_TIMEOUT_MS = 10_000;
+// How long a login waits for its answer. Logins that work answer within
+// about 4 s; the other server sometimes never answers, and the player waits
+// this long before searching here instead.
+const LOGIN_TIMEOUT_MS = 5_000;
 const PING_MS = 5_000;
 const HEARTBEAT_MS = 20_000;
 const MAX_BUFFERED = 1024 * 1024;
@@ -107,7 +111,7 @@ function toBuffer(data) {
 // Sends one operation on a fresh socket and resolves with its response.
 function ask(ws, opCode, params) {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => done(new Error(`no answer to op ${opCode}`)), CONNECT_TIMEOUT_MS);
+    const timer = setTimeout(() => done(new Error(`no answer to op ${opCode}`)), LOGIN_TIMEOUT_MS);
     function done(err, value) {
       clearTimeout(timer);
       ws.off("message", onMessage);

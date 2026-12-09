@@ -69,6 +69,8 @@ function enterNow(peer, opCode, params) {
   const name = params.get(Param.RoomName);
   const userId = peer.state.userId;
   let room = registry.get(name);
+  // 3.800 and 4.46 never share a room (rooms.js).
+  if (room && room.build !== peer.state.build) return peer.respond(opCode, Err.GameDoesNotExist, new Map(), "Game does not exist");
   // Ranked rooms are for the accounts the master sent there (master.js).
   if (room?.ranked && !(peer.state.account && room.reservations.has(userId)) && ![...room.actors.values()].some((a) => a.userId === userId)) {
     return peer.respond(opCode, Err.GameClosed, new Map(), "Ranked match");
@@ -80,12 +82,16 @@ function enterNow(peer, opCode, params) {
       const made = registry.create(name);
       if (!made.room) return peer.respond(opCode, Err.ServerFull, new Map(), "Server full");
       room = made.room;
+      room.build = peer.state.build;
     }
     applyCreateOptions(room, params);
   } else {
     if (!room && int(params.get(Param.JoinMode)) === JoinMode.CreateIfNotExists) {
       room = registry.create(name).room || null;
-      if (room) applyCreateOptions(room, params);
+      if (room) {
+        room.build = peer.state.build;
+        applyCreateOptions(room, params);
+      }
     }
     if (!room) return peer.respond(opCode, Err.GameDoesNotExist, new Map(), "Game does not exist");
     const reserved = room.reservations.has(userId);
@@ -398,6 +404,8 @@ export function gameOp(peer, opCode, params, rawParams) {
       return authenticate(peer, opCode, params, "game");
     case Op.CreateGame:
     case Op.JoinGame:
+      // The room takes the client's build from its login (rooms.js).
+      if (!peer.state.authenticated) return peer.respond(opCode, Err.OperationNotAllowedInCurrentState, new Map(), "Not authenticated");
       return enter(peer, opCode, params);
     case Op.Leave:
       return leave(peer, true, opCode);

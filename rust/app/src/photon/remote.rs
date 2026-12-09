@@ -27,6 +27,9 @@ use super::{
 use crate::transport::{MAX_MESSAGE_BYTES, RateLimiter};
 
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a login waits for its answer: logins that work answer within
+/// about 4 s, and a player waits this long when the other server is silent.
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(5);
 const HEARTBEAT: Duration = Duration::from_secs(20);
 const TICKET_TTL: Duration = Duration::from_secs(120);
 const LOGIN_TTL: Duration = Duration::from_secs(1800);
@@ -40,9 +43,24 @@ pub type Upstream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 struct OneConfig {
     endpoint: Url,
+    // Other hosts its master and game servers may be on.
+    hosts: Vec<String>,
     name: String,
     region: String,
 }
+
+impl OneConfig {
+    fn allows(&self, url: &Url) -> bool {
+        (url.host() == self.endpoint.host() && url.port() == self.endpoint.port())
+            || url
+                .host_str()
+                .is_some_and(|host| url.port().is_none() && self.hosts.iter().any(|allowed| allowed == host))
+    }
+}
+
+/// 1v1.lol Reloaded's own 4.46 server (its rooms are split by AppVersion,
+/// so only a 4.46 player meets its players).
+const RELOADED_446_APP_ID: &str = "748df142-c087-424c-b6ca-b57f4b0db24d";
 
 #[derive(Clone)]
 struct ClientVersion {
@@ -60,6 +78,7 @@ struct SmashLogin {
 #[derive(Clone)]
 pub struct Ticket {
     mode: GameMode,
+    build: &'static str,
     address: Url,
     token: Value,
     user: Option<String>,
@@ -70,6 +89,8 @@ pub struct Ticket {
 
 pub struct Remote {
     one: Option<OneConfig>,
+    one446: Option<OneConfig>,
+    gaid_key: ring::hmac::Key,
     smash: Option<Url>,
     smash_app: String,
     logins: Mutex<IndexMap<String, SmashLogin>>,
@@ -78,6 +99,7 @@ pub struct Remote {
 
 pub struct MasterLink {
     pub socket: Upstream,
+    build: &'static str,
     token: Value,
     user: Option<String>,
     version: Option<ClientVersion>,
@@ -85,6 +107,7 @@ pub struct MasterLink {
 
 pub struct MasterLogin<'a> {
     pub mode: GameMode,
+    pub build: &'static str,
     pub user: &'a str,
     pub app_id: Option<&'a str>,
     pub app_version: Option<&'a str>,
@@ -94,10 +117,25 @@ impl Remote {
     pub fn from_env() -> Self {
         let one_url = std::env::var("MP_1V1_REMOTE_URL")
             .unwrap_or_else(|_| "wss://ws.onecloudcdn.site/ns".into());
+        let name = utf16_prefix(&environment("MP_1V1_REMOTE_NAME", "55gms.com"), 32);
+        let region = environment("MP_1V1_REMOTE_REGION", "us");
         let one = websocket_address(&one_url).map(|endpoint| OneConfig {
             endpoint,
-            name: utf16_prefix(&environment("MP_1V1_REMOTE_NAME", "55gms.com"), 32),
-            region: environment("MP_1V1_REMOTE_REGION", "us"),
+            hosts: Vec::new(),
+            name: name.clone(),
+            region: region.clone(),
+        });
+        let one446_url = std::env::var("MP_1V1_REMOTE_446_URL")
+            .unwrap_or_else(|_| "wss://1v1lolreloaded.com/ws/ns".into());
+        let one446 = websocket_address(&one446_url).map(|endpoint| OneConfig {
+            endpoint,
+            hosts: environment("MP_1V1_REMOTE_446_HOSTS", "ws.1v1lolreloaded.com")
+                .split(',')
+                .filter(|host| !host.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            name,
+            region,
         });
         let smash = (std::env::var("MP_SK_REMOTE").as_deref() != Ok("off"))
             .then(|| {
@@ -109,6 +147,8 @@ impl Remote {
             .flatten();
         Self {
             one,
+            one446,
+            gaid_key: ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &rand::random::<[u8; 32]>()),
             smash,
             smash_app: environment("MP_SK_APP_ID", "32cef7fc-1db1-46a0-b3f2-f80d0eefce18"),
             logins: Mutex::default(),
@@ -116,19 +156,37 @@ impl Remote {
         }
     }
 
-    pub fn enabled(&self, mode: GameMode) -> bool {
+    /// Whether a player of this game and build can be sent to another server.
+    pub fn enabled(&self, mode: GameMode, build: &str) -> bool {
         match mode {
-            GameMode::OneVOne => self.one.is_some(),
+            GameMode::OneVOne => self.one_config(build).is_some(),
             GameMode::SmashKarts => self.smash.is_some(),
         }
     }
 
-    fn allowed(&self, mode: GameMode, text: &str) -> Option<Url> {
+    fn one_config(&self, build: &str) -> Option<&OneConfig> {
+        if build == super::BUILD_446 {
+            self.one446.as_ref()
+        } else {
+            self.one.as_ref()
+        }
+    }
+
+    /// The anonymous player id Reloaded's name server asks for: stable for a
+    /// player while this process runs, and never their 55GMS id.
+    fn gaid(&self, user: &str) -> String {
+        let digest = ring::hmac::sign(&self.gaid_key, user.as_bytes());
+        let mut id = URL_SAFE_NO_PAD.encode(digest);
+        id.truncate(28);
+        format!("fbanon:{id}")
+    }
+
+    fn allowed(&self, mode: GameMode, build: &str, text: &str) -> Option<Url> {
         let url = websocket_address(text)?;
         let allowed = match mode {
-            GameMode::OneVOne => self.one.as_ref().is_some_and(|config| {
-                url.host() == config.endpoint.host() && url.port() == config.endpoint.port()
-            }),
+            GameMode::OneVOne => self
+                .one_config(build)
+                .is_some_and(|config| config.allows(&url)),
             GameMode::SmashKarts => {
                 url.scheme() == "wss"
                     && url.domain().is_some_and(|host| {
@@ -183,17 +241,15 @@ impl Remote {
     pub async fn open_master(&self, login: MasterLogin<'_>) -> Option<MasterLink> {
         let (ns, frame, base_login, version) = match login.mode {
             GameMode::OneVOne => {
-                let config = self.one.as_ref()?;
+                let config = self.one_config(login.build)?;
+                let four = login.build == super::BUILD_446;
+                let app_id = if four {
+                    RELOADED_446_APP_ID
+                } else {
+                    login.app_id.unwrap_or("82620531-8737-4824-8fd2-a4d29e2417d8")
+                };
                 let params = Params::from([
-                    (
-                        224,
-                        Value::String(
-                            login
-                                .app_id
-                                .unwrap_or("82620531-8737-4824-8fd2-a4d29e2417d8")
-                                .into(),
-                        ),
-                    ),
+                    (224, Value::String(app_id.into())),
                     (
                         220,
                         Value::String(login.app_version.unwrap_or("3.800").into()),
@@ -202,8 +258,15 @@ impl Remote {
                 ]);
                 let mut region = params.clone();
                 region.insert(210, Value::String(config.region.clone()));
+                let mut endpoint = config.endpoint.clone();
+                if four {
+                    endpoint
+                        .query_pairs_mut()
+                        .append_pair("bv", super::BUILD_446)
+                        .append_pair("gaid", &self.gaid(login.user));
+                }
                 (
-                    config.endpoint.clone(),
+                    endpoint,
                     operation(AUTHENTICATE, &region, &RawParams::new()),
                     params,
                     None,
@@ -221,7 +284,8 @@ impl Remote {
         if auth.status != 0 {
             return None;
         }
-        let master_address = self.allowed(login.mode, auth.params.get(&ADDRESS)?.text()?)?;
+        let master_address =
+            self.allowed(login.mode, login.build, auth.params.get(&ADDRESS)?.text()?)?;
         let master_address = if let Some(version) = &version {
             url_for(master_address, version, &self.smash_app, true)
         } else {
@@ -250,6 +314,7 @@ impl Remote {
             .map(str::to_owned);
         Some(MasterLink {
             socket,
+            build: login.build,
             token,
             user,
             version,
@@ -283,11 +348,12 @@ impl Remote {
         else {
             return MasterFrame::Forward(frame);
         };
-        let Some(upstream) = self.allowed(mode, game_address) else {
+        let Some(upstream) = self.allowed(mode, link.build, game_address) else {
             return MasterFrame::Forward(response(3, reply.op, -1, None, &Params::new()));
         };
         let ticket = Ticket {
             mode,
+            build: link.build,
             address: upstream,
             token: link.token.clone(),
             user: link.user.clone(),
@@ -318,12 +384,13 @@ impl Remote {
     }
 
     pub fn ticket(&self, mode: GameMode, id: &str) -> Option<Ticket> {
-        if !self.enabled(mode) {
-            return None;
-        }
         lock(&self.tickets)
             .get(id)
-            .filter(|ticket| ticket.mode == mode && ticket.at.elapsed() <= TICKET_TTL)
+            .filter(|ticket| {
+                ticket.mode == mode
+                    && ticket.at.elapsed() <= TICKET_TTL
+                    && self.allowed(mode, ticket.build, ticket.address.as_str()).is_some()
+            })
             .cloned()
     }
 
@@ -351,8 +418,10 @@ impl Remote {
                 }
             }
         };
-        let mut state =
-            RelayState::new(ticket, self.one.as_ref().map(|config| config.name.as_str()));
+        let public_name = self
+            .one_config(ticket.build)
+            .map(|config| config.name.as_str());
+        let mut state = RelayState::new(ticket, public_name);
         while let Some(bytes) = pending.pop_front() {
             if !send_upstream(&mut upstream, state.outbound(bytes)).await {
                 return;
@@ -511,7 +580,7 @@ async fn connect(address: Url) -> Option<Upstream> {
 }
 
 async fn ask(socket: &mut Upstream, op: u8, frame: Vec<u8>) -> Option<OperationResponse> {
-    timeout(IO_TIMEOUT, async {
+    timeout(LOGIN_TIMEOUT, async {
         socket.send(Message::Binary(frame.into())).await.ok()?;
         while let Some(Ok(message)) = socket.next().await {
             let reply = match message {
@@ -592,7 +661,7 @@ impl<'a> RelayState<'a> {
     fn new(ticket: Ticket, public_name: Option<&'a str>) -> Self {
         let one = ticket.mode == GameMode::OneVOne;
         let observer = if one {
-            RemoteReferee::new(ticket.account.as_deref())
+            RemoteReferee::new(ticket.account.as_deref(), ticket.build)
         } else {
             None
         };

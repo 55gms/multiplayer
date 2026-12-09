@@ -7,7 +7,7 @@ import { authenticate } from "./nameserver.js";
 import { registry, int } from "./rooms.js";
 import { isOnline, roomOf } from "./presence.js";
 import { log } from "../../src/log.js";
-import { REMOTE, openRemoteMaster } from "./remote.js";
+import { remoteEnabled, openRemoteMaster } from "./remote.js";
 
 const lobbyPeers = new Set();
 
@@ -47,9 +47,9 @@ function appStats(peer) {
   );
 }
 
-function gameList(lobbyName) {
+function gameList(lobbyName, build) {
   const list = new Hashtable();
-  for (const room of registry.visibleRooms(lobbyName)) list.set(room.name, room.lobbyProperties());
+  for (const room of registry.visibleRooms(lobbyName, build)) list.set(room.name, room.lobbyProperties());
   return list;
 }
 
@@ -130,6 +130,7 @@ function createRoom(peer, name) {
   const made = registry.create(name);
   if (made.room) {
     made.room.creatorIp = peer.ip;
+    made.room.build = peer.state.build;
     peer.state.pendingRoom = made.room;
   }
   return made;
@@ -203,7 +204,7 @@ export function masterOp(peer, opCode, params, rawParams, buf) {
       const lobbyName = typeof params.get(Param.LobbyName) === "string" ? params.get(Param.LobbyName) : "";
       peer.state.lobby = lobbyName;
       peer.respond(opCode, Err.Ok);
-      peer.event(Ev.GameList, new Map([[Param.GameList, gameList(lobbyName)]]));
+      peer.event(Ev.GameList, new Map([[Param.GameList, gameList(lobbyName, peer.state.build)]]));
       return;
     }
 
@@ -235,7 +236,7 @@ export function masterOp(peer, opCode, params, rawParams, buf) {
       // Ranked searches differ by rating, and a waiting 1v1.lol player never
       // searches again, so two pressing PLAY together must still meet: they
       // wait for each other by mode alone.
-      const key = ranked ? `ranked|${lobbyName}|${mode}` : searchKey(expected, lobbyName, sqlText);
+      const key = `${peer.state.build}|${ranked ? `ranked|${lobbyName}|${mode}` : searchKey(expected, lobbyName, sqlText)}`;
       if (ranked) {
         const refusal = rankedRefusal(peer);
         if (refusal) return peer.respond(opCode, Err.OperationNotAllowedInCurrentState, new Map(), refusal);
@@ -246,8 +247,8 @@ export function masterOp(peer, opCode, params, rawParams, buf) {
       const filter = ranked && sql ? sql.filter(([, , op]) => op === "=") : sql;
       const find = () =>
         ranked
-          ? registry.closestRanked(expected, peer.state.userId, lobbyName, filter, myRating)
-          : registry.findRandom(expected, peer.state.userId, lobbyName, sql, accept);
+          ? registry.closestRanked(expected, peer.state.userId, lobbyName, filter, myRating, peer.state.build)
+          : registry.findRandom(expected, peer.state.userId, lobbyName, sql, accept, peer.state.build);
       const answer = (room, waited) => {
         peer.state.searching = false;
         if (peer.closed) return;
@@ -260,7 +261,7 @@ export function masterOp(peer, opCode, params, rawParams, buf) {
       const room = find();
       if (room) return answer(room, 0);
       if (!creatorPending(key, peer, waitMs)) {
-        if (ranked || party.length > 1 || !REMOTE.enabled || !buf) return answer(null, 0);
+        if (ranked || party.length > 1 || !remoteEnabled(peer.state.build) || !buf) return answer(null, 0);
         peer.state.searching = true;
         return goRemote(peer, buf, answer);
       }
@@ -322,7 +323,8 @@ export function masterOp(peer, opCode, params, rawParams, buf) {
         applyCreateOptions(room, params);
         room.creatorUserId = peer.state.userId;
       }
-      if (!room) return peer.respond(opCode, Err.GameDoesNotExist, new Map(), "Game does not exist");
+      // A room of the other build is not there for this client.
+      if (!room || room.build !== peer.state.build) return peer.respond(opCode, Err.GameDoesNotExist, new Map(), "Game does not exist");
       if (room.ranked) {
         const refusal = rankedRefusal(peer);
         if (refusal) return peer.respond(opCode, Err.OperationNotAllowedInCurrentState, new Map(), refusal);

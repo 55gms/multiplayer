@@ -1,3 +1,4 @@
+mod chat;
 mod game;
 mod master;
 mod referee;
@@ -39,6 +40,20 @@ const AUTHENTICATE: u8 = 230;
 const AUTHENTICATE_ONCE: u8 = 231;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const TOKEN_LIFETIME_MS: u128 = 12 * 60 * 60 * 1000;
+
+// The 1v1.lol builds served side by side. 4.46 sends AppVersion
+// "0.287_2.42" (its chat "0.287"); anything else is 3.800. Rooms, searches
+// and lists never mix builds, and the referee reads each build's own RPCs.
+const BUILD_3800: &str = "3.800";
+const BUILD_446: &str = "4.46";
+
+fn build_of(version: &str) -> &'static str {
+    if version.starts_with("0.287") { BUILD_446 } else { BUILD_3800 }
+}
+
+// 4.46's Photon Chat (friends, photon/chat.rs) asks the name server with this
+// AppId and is sent to /chat.
+const CHAT_APP_ID: &str = "a91bc262-1acd-4909-9b09-03afb98ee202";
 pub const SUBPROTOCOL: &str = "GpBinaryV18";
 pub const WRITE_LIMIT: usize = 1024 * 1024;
 
@@ -76,6 +91,7 @@ struct Gms {
     secret: String,
     client: reqwest::Client,
     cache: Mutex<IndexMap<String, (Instant, Option<Account>)>>,
+    friends: chat::FriendsCache,
 }
 
 impl Gms {
@@ -98,6 +114,7 @@ impl Gms {
                 .build()
                 .ok()?,
             cache: Mutex::new(IndexMap::new()),
+            friends: Mutex::new(IndexMap::new()),
         })
     }
 
@@ -152,6 +169,7 @@ pub struct Photon {
     gms: Option<Gms>,
     remote: Remote,
     servers: [Mutex<Server>; 2],
+    chat: Mutex<chat::Chat>,
     next_peer: AtomicU64,
 }
 
@@ -173,32 +191,43 @@ impl Photon {
             gms: Gms::from_env(),
             remote: Remote::from_env(),
             servers: Default::default(),
+            chat: Mutex::default(),
             next_peer: AtomicU64::new(1),
         })
     }
 
-    fn issue(&self, user: &str) -> String {
+    /// "<user b64url>.<expiry>[.446].<hmac>": the user id and the build.
+    fn issue(&self, user: &str, build: &str) -> String {
         let payload = format!(
-            "{}.{}",
+            "{}.{}{}",
             URL_SAFE_NO_PAD.encode(user),
-            unix_millis() + TOKEN_LIFETIME_MS
+            unix_millis() + TOKEN_LIFETIME_MS,
+            if build == BUILD_446 { ".446" } else { "" }
         );
         let signature = URL_SAFE_NO_PAD.encode(hmac::sign(&self.key, payload.as_bytes()));
         format!("{payload}.{signature}")
     }
 
-    fn read(&self, token: &str) -> Option<String> {
+    fn read(&self, token: &str) -> Option<(String, &'static str)> {
         if token.len() > 300 {
             return None;
         }
         let (payload, signature) = token.rsplit_once('.')?;
-        let (id, expires) = payload.split_once('.')?;
+        let (id, rest) = payload.split_once('.')?;
+        let (expires, build) = match rest.split_once('.') {
+            None => (rest, BUILD_3800),
+            Some((expires, "446")) => (expires, BUILD_446),
+            Some(_) => return None,
+        };
         let signature = URL_SAFE_NO_PAD.decode(signature).ok()?;
         hmac::verify(&self.key, payload.as_bytes(), &signature).ok()?;
         if expires.parse::<u128>().ok()? <= unix_millis() {
             return None;
         }
-        Some(String::from_utf8_lossy(&URL_SAFE_NO_PAD.decode(id).ok()?).into_owned())
+        Some((
+            String::from_utf8_lossy(&URL_SAFE_NO_PAD.decode(id).ok()?).into_owned(),
+            build,
+        ))
     }
 }
 
@@ -287,6 +316,7 @@ enum Role {
     Name,
     Master,
     Game,
+    Chat,
 }
 
 pub enum Endpoint {
@@ -374,6 +404,8 @@ struct Peer {
     master: MasterClient,
     auth: Option<Account>,
     authenticated: bool,
+    // The plain 55GMS uuid on a chat connection (photon/chat.rs).
+    chat_uuid: Option<String>,
     app_id: Option<String>,
     app_version: Option<String>,
     game_address: String,
@@ -382,6 +414,10 @@ struct Peer {
 
 impl Drop for Peer {
     fn drop(&mut self) {
+        if self.context.role == Role::Chat {
+            self.photon
+                .chat_closed(self.game.peer_id, self.chat_uuid.as_deref());
+        }
         let mut server = self.photon.server(self.context.game);
         server.peers.shift_remove(&self.game.peer_id);
         let mut notices = Vec::new();
@@ -454,6 +490,7 @@ impl Photon {
             "ns" => Role::Name,
             "master" => Role::Master,
             "game" => Role::Game,
+            "chat" if game == GameMode::OneVOne => Role::Chat,
             "remote" => {
                 let ticket = if game == GameMode::OneVOne {
                     http_routes::query(req.uri(), "ticket")
@@ -520,6 +557,7 @@ impl Photon {
             master: MasterClient::default(),
             auth: None,
             authenticated: false,
+            chat_uuid: None,
             app_id: None,
             app_version: None,
             game_address: address(&context.host, context.game, "game"),
@@ -531,6 +569,8 @@ impl Photon {
         let mut auth: Option<AuthFuture> = None;
         let mut remote_login: Option<RemoteFuture> = None;
         let mut remote: Option<MasterLink> = None;
+        let mut chat_job: Option<ChatFuture> = None;
+        let mut chat_queue = std::collections::VecDeque::new();
         let mut idle = Instant::now() + IDLE_TIMEOUT;
         let mut poll = interval(Duration::from_millis(50));
         poll.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -538,6 +578,11 @@ impl Photon {
         heartbeat.set_missed_tick_behavior(MissedTickBehavior::Skip);
         heartbeat.tick().await;
         loop {
+            if chat_job.is_none()
+                && let Some(job) = chat_queue.pop_front()
+            {
+                chat_job = Some(peer.chat_fetch(job));
+            }
             tokio::select! {
                 _ = stopped.changed() => break,
                 _ = sleep_until(idle) => break,
@@ -552,6 +597,10 @@ impl Photon {
                 (request, account) = resolve(&mut auth) => {
                     auth = None;
                     peer.authenticate(request, account);
+                }
+                (job, friends) = resolve(&mut chat_job) => {
+                    chat_job = None;
+                    peer.chat_finish(job, friends);
                 }
                 (initial, result) = resolve(&mut remote_login) => {
                     remote_login = None;
@@ -611,6 +660,13 @@ impl Photon {
                             peer.authenticate(request, None);
                             if peer.context.role == Role::Master { peer.app_stats(); }
                         }
+                    } else if peer.context.role == Role::Chat {
+                        if !peer.authenticated {
+                            peer.reject(*op, -3, "Not authenticated".into());
+                        } else if let Some(job) = peer.chat_op(*op, &params, &raw, frame.len()) {
+                            if chat_queue.len() >= chat::MAX_JOBS { break; }
+                            chat_queue.push_back(job);
+                        }
                     } else {
                         match peer.handle(*op, params, &raw) {
                             Answer::Frames(frames) => for frame in frames { peer.emit(frame); },
@@ -638,6 +694,7 @@ struct Auth {
 }
 type AuthFuture = Pin<Box<dyn Future<Output = (Auth, Option<Account>)> + Send>>;
 type RemoteFuture = Pin<Box<dyn Future<Output = (Vec<u8>, Option<MasterLink>)> + Send>>;
+type ChatFuture = Pin<Box<dyn Future<Output = (chat::ChatJob, chat::Friends)> + Send>>;
 
 async fn resolve<T>(future: &mut Option<Pin<Box<dyn Future<Output = T> + Send>>>) -> T {
     match future {
@@ -708,21 +765,45 @@ impl Peer {
     }
 
     fn authenticate(&mut self, request: Auth, account: Option<Account>) {
-        let context = &self.context;
-        let one = context.game == GameMode::OneVOne;
-        let known = request
+        let one = self.context.game == GameMode::OneVOne;
+        let token = request
             .params
             .get(&221)
             .and_then(Value::text)
-            .and_then(|token| self.photon.read(token))
-            .filter(|id| !one || !id.starts_with("gms:"));
+            .and_then(|token| self.photon.read(token));
+        if one
+            && (self.context.role == Role::Chat
+                || request.params.get(&224).and_then(Value::text) == Some(CHAT_APP_ID))
+        {
+            // Only a chat token (4.46-marked) names a chat user: an older
+            // token for a "chat:" id asked for before such ids were
+            // reserved does not.
+            let chat_token = token
+                .filter(|(_, build)| *build == BUILD_446)
+                .map(|(id, _)| id);
+            return self.authenticate_chat(request, account, chat_token);
+        }
+        let context = &self.context;
+        // The name server and master are told the AppVersion; the game
+        // server only gets the token.
+        let build = request
+            .params
+            .get(&220)
+            .and_then(Value::text)
+            .map(build_of)
+            .or(token.as_ref().map(|(_, build)| *build))
+            .unwrap_or(BUILD_3800);
+        self.game.build = build;
+        // Nobody else can take an account's ("gms:") or chat ("chat:") id.
+        let reserved = |id: &str| id.starts_with("gms:") || id.starts_with("chat:");
+        let known = token.map(|(id, _)| id).filter(|id| !one || !reserved(id));
         let asked = request
             .params
             .get(&225)
             .and_then(Value::text)
             .and_then(|id| {
                 if one {
-                    (!id.is_empty() && !id.starts_with("gms:")).then(|| utf16_prefix(id, 64))
+                    (!id.is_empty() && !reserved(id)).then(|| utf16_prefix(id, 64))
                 } else {
                     let raw = id.strip_prefix("fb:").unwrap_or(id);
                     (!raw.is_empty()
@@ -769,7 +850,7 @@ impl Peer {
         }
         let mut values = Params::from([
             (225, Value::String(user.clone())),
-            (221, Value::String(self.photon.issue(&user))),
+            (221, Value::String(self.photon.issue(&user, build))),
         ]);
         if context.role != Role::Game
             && let Some(name) = name
@@ -813,7 +894,7 @@ impl Peer {
                     ]),
                 )])
             }
-            Role::Name => Answer::Unhandled,
+            Role::Name | Role::Chat => Answer::Unhandled,
             Role::Master => {
                 let identity = identity(
                     &self.context,
@@ -829,6 +910,20 @@ impl Peer {
                     params,
                     unix_millis() as u64,
                 )
+            }
+            // The room takes the client's build from its login.
+            Role::Game
+                if self.context.game == GameMode::OneVOne
+                    && !self.authenticated
+                    && matches!(op, 226 | 227) =>
+            {
+                Answer::Frames(vec![response(
+                    3,
+                    op,
+                    -3,
+                    Some("Not authenticated".into()),
+                    &Params::new(),
+                )])
             }
             Role::Game => {
                 let mut server = self.photon.server(self.context.game);
@@ -888,6 +983,7 @@ impl Peer {
     fn launch_remote(&self, initial: Vec<u8>) -> RemoteFuture {
         let photon = self.photon.clone();
         let mode = self.context.game;
+        let build = self.game.build;
         let user = self.game.user_id.clone();
         let app_id = self.app_id.clone();
         let app_version = self.app_version.clone();
@@ -896,6 +992,7 @@ impl Peer {
                 .remote
                 .open_master(MasterLogin {
                     mode,
+                    build,
                     user: &user,
                     app_id: app_id.as_deref(),
                     app_version: app_version.as_deref(),
@@ -941,6 +1038,7 @@ fn identity<'a>(
         ratings: account.map(|account| &account.ratings),
         address,
         game: context.game,
-        remote_enabled: remote.enabled(context.game),
+        remote_enabled: remote.enabled(context.game, game.build),
+        build: game.build,
     }
 }

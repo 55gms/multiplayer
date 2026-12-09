@@ -85,6 +85,8 @@ pub struct GameClient {
     pub user_id: String,
     pub name: Option<String>,
     pub account_uuid: Option<String>,
+    // The game build (photon.rs build_of): 3.800 and 4.46 never share a room.
+    pub build: &'static str,
     membership: Option<Membership>,
     waiting: Option<Waiting>,
 }
@@ -104,6 +106,7 @@ impl GameClient {
     pub fn new(peer_id: u64) -> Self {
         Self {
             peer_id,
+            build: super::BUILD_3800,
             ..Self::default()
         }
     }
@@ -336,6 +339,9 @@ fn admit<'a>(
 ) -> Result<&'a mut Room, (i16, &'static str)> {
     let name = room_name(params);
     let room = name.and_then(|name| registry.get(name));
+    if room.is_some_and(|room| room.build != client.build) {
+        return Err((status::GAME_DOES_NOT_EXIST, "Game does not exist"));
+    }
     if mode == GameMode::OneVOne
         && room.is_some_and(|room| {
             room.ranked
@@ -364,7 +370,10 @@ fn admit<'a>(
         || params.get(&param::JOIN_MODE).and_then(Value::int) == Some(CREATE_IF_NOT_EXISTS)
     {
         match registry.create(name, now) {
-            Ok(room) => Some(room),
+            Ok(room) => {
+                room.build = client.build;
+                Some(room)
+            }
             Err(_) if create => return Err((status::SERVER_FULL, "Server full")),
             Err(_) => None,
         }
@@ -491,13 +500,20 @@ fn enter_now(
     }
 }
 
-fn match_meta<'a>(name: &'a str, created: u64, props: &'a Table, rated: bool) -> MatchMeta<'a> {
+fn match_meta<'a>(
+    name: &'a str,
+    created: u64,
+    props: &'a Table,
+    rated: bool,
+    build: &'a str,
+) -> MatchMeta<'a> {
     let mode = rooms::get(props, &Value::String("C0".into())).and_then(Value::text);
     MatchMeta {
         name,
         created,
         mode,
         rated,
+        build,
     }
 }
 
@@ -528,7 +544,13 @@ fn leave(
         return;
     };
     if mode == GameMode::OneVOne {
-        let meta = match_meta(&joined.name, joined.created, &joined.props, joined.ranked);
+        let meta = match_meta(
+            &joined.name,
+            joined.created,
+            &joined.props,
+            joined.ranked,
+            joined.build,
+        );
         if let Some(result) = joined.referee.on_leave(meta, actor_nr) {
             referee::post_match(result);
         }
@@ -678,7 +700,7 @@ fn raise_event(
 
     if mode == GameMode::OneVOne {
         room.referee
-            .on_event(&room.name, nr, code, params.get(&param::DATA));
+            .on_event(&room.name, room.build, nr, code, params.get(&param::DATA));
     }
     let bytes = raised_event(code, nr, data);
     let group = byte_param(params, param::GROUP).unwrap_or(0);
@@ -775,7 +797,7 @@ fn set_properties(
     }
     let props = Value::Table(props);
     if target_nr == 0 && mode == GameMode::OneVOne {
-        let meta = match_meta(&room.name, room.created, &room.props, room.ranked);
+        let meta = match_meta(&room.name, room.created, &room.props, room.ranked, room.build);
         let actors = room
             .actors
             .iter()

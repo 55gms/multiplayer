@@ -4,7 +4,7 @@ One server for the multiplayer games on [55GMS](https://github.com/55gms/55GMS).
 
 | Game                                 | Endpoints                                                                                 | Protocol                                                                          |
 | ------------------------------------ | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| 1v1.lol                              | `/api/mp/1v1/ns` (name server), `/api/mp/1v1/master`, `/api/mp/1v1/game`                  | Photon PUN 2 (binary protocol 1.8 over WebSocket)                                 |
+| 1v1.lol                              | `/api/mp/1v1/ns` (name server), `/api/mp/1v1/master`, `/api/mp/1v1/game`, `/api/mp/1v1/chat` | Photon PUN 2 (binary protocol 1.8 over WebSocket)                                 |
 | BasketBros, SoccerBros, BaseballBros, WrestleBros | `/api/mp/<game>/play`, `/api/mp/<game>/ping` (`basketbros`, `soccerbros`, `baseballbros`, `wrestlebros`) | Blue Wizard's lockstep server (little-endian ints over WebSocket), one against one |
 | FootballBros, HockeyBros             | `/api/mp/<game>/play`, `/api/mp/<game>/ping` (`footballbros`, `hockeybros`)              | The same server with a lobby of up to three a side                                 |
 | FightBros                            | `/api/mp/fightbros/play`, `/api/mp/fightbros/ping`                                        | The same lobby, up to four fighters, no teams                                      |
@@ -51,7 +51,7 @@ MP_DEBUG=1 node .     # also log every operation with its parameters
 - `games/smashkarts/` the three Photon roles for Smash Karts (copies of 1v1's `rooms.js`, `game.js` and `presence.js`, without the referee and ranked code), and `remote.js`, the relay to the official Photon cloud
 - `games/kartbros/` Kart Bros's session server, also Bike Bros's: `wire.js` (frames, MemoryPack, the message ids and fields) and `index.js` (`sessionGame(name)`: sessions, members, host, relay)
 - `games/krillion/` Puffer Party: the rules (`room.js`), rooms, quick play and sockets (`index.js`), the categories read from 55GMS (`pool.js`) and 55GMS accounts and ratings (`accounts.js`); `docs/krillion-party.md`
-- `games/1v1/` the three Photon roles over one in-memory room registry (`rooms.js`), 55GMS accounts (`accounts.js`) and the match referee (`referee.js`)
+- `games/1v1/` the three Photon roles over one in-memory room registry (`rooms.js`), 55GMS accounts (`accounts.js`), the match referee (`referee.js`) and Photon Chat for 4.46's friends (`chat.js`)
 
 ## 1v1.lol
 
@@ -67,7 +67,8 @@ What the game does, and what the server answers:
 - Parties: the leader's search carries the party's user ids (`ExpectedUsers`). It stays on this server, joins only a room with space for the whole party, and keeps the members' places for 30 s while they follow the leader (`FindFriends`, then `JoinGame` by name).
 - Ranked (`…_Competitive` modes): accounts only, one ranked room each. A ranked search joins the waiting ranked room closest to its 55GMS rating; the game's own `C1`/`C2` range filter is ignored (it overflows, never widens, and a waiting player never searches again). Two ranked players searching together wait up to 12 s for each other's room.
 - Results: `games/1v1/referee.js` reads each `1v1` and `1v1_Competitive` match from the relayed messages and posts the result to 55GMS, which keeps ratings, XP, stats and the battle pass. See `docs/1v1-match-events.md` for what it reads and why it can be trusted. Results wait in memory and are retried while 55GMS is unreachable; 55GMS applies each match id once.
-- Not supported: friends (Photon Chat). Accounts, the shop and LOL Pass are 55GMS's (`docs/1v1-backend.md` there).
+- Builds: 3.800 and 4.46 (AppVersion `0.287_2.42`) are served side by side. Each connection is told apart by its AppVersion, or on the game server by its token, and rooms, searches and room lists never mix builds. The referee reads each build's own RPC numbers (`docs/1v1-match-events.md`).
+- Friends (4.46): the game's Photon Chat client asks the same name server with the chat AppId (`a91bc262-…`) and is sent to `/api/mp/1v1/chat` (`games/1v1/chat.js`). Its user id is the plain 55GMS uuid, taken only from the verified account (guests get a throwaway id and no friends). It keeps online statuses, the friends each player listed (`AddFriends`/`RemoveFriends`) and private messages, which carry party invites and the friend request notices. Friends come from 55GMS (`POST /api/1v1/internal/friends`): a status reaches only accepted friends, and a private message goes only to a friend or someone with a pending request either way. Public channels are not kept. 3.800 has no friends. Accounts, the shop and LOL Pass are 55GMS's (`docs/1v1-backend.md` there).
 
 `tools/capture.mjs` opens the game in headless Chromium and logs every Photon message, which is how the above was worked out: `CHROME_PATH=… node tools/capture.mjs http://localhost:8080/misc/nowgg/ --pages 2 --mp ws://localhost:8093/api/mp --click 1075,620@60 --size 640x360`. Software rendering is slow; two players on a small VM take long enough loading a map that the game may give up.
 

@@ -1,5 +1,6 @@
 // 1v1.lol (JustPlay.LOL, build 3.800, PUN 2): Photon name, master and game
-// servers at /api/mp/1v1/{ns,master,game}, and /api/mp/1v1/remote, the relay
+// servers at /api/mp/1v1/{ns,master,game}, 4.46's Photon Chat at
+// /api/mp/1v1/chat (friends, chat.js), and /api/mp/1v1/remote, the relay
 // to another server's game server (remote.js).
 import { photonUpgrade, traffic } from "../../src/photon/peer.js";
 import { Err } from "../../src/photon/codes.js";
@@ -8,6 +9,7 @@ import { log } from "../../src/log.js";
 import { nameServerOp } from "./nameserver.js";
 import { masterOp } from "./master.js";
 import { gameOp } from "./game.js";
+import { chatOp } from "./chat.js";
 import { registry } from "./rooms.js";
 import { paramSummary } from "./master.js";
 import { queueSize } from "./accounts.js";
@@ -36,6 +38,7 @@ const roles = {
   ns: nameServerOp,
   master: masterOp,
   game: gameOp,
+  chat: chatOp,
 };
 
 function attach(role, handle) {

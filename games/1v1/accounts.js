@@ -88,3 +88,30 @@ async function flush() {
     }
   }
 }
+
+// An account's 55GMS friends, for Photon Chat (chat.js): { friends, related }
+// as Sets of uuids, `friends` accepted and `related` those plus pending
+// requests either way. Kept briefly per account; `fresh` asks 55GMS again.
+// Empty when 55GMS is unreachable, so nothing is shown or delivered then.
+const NO_FRIENDS = { friends: new Set(), related: new Set() };
+const friendCache = new Map(); // uuid -> { friends, related, until }
+
+export async function friendsOf(uuid, fresh = false) {
+  if (!accountsEnabled || typeof uuid !== "string") return NO_FRIENDS;
+  const hit = friendCache.get(uuid);
+  if (!fresh && hit && hit.until > Date.now()) return hit.friends;
+  try {
+    const { status, body } = await call("friends", { uuid }, VERIFY_MS);
+    if (status !== 200 || !Array.isArray(body.friends)) throw new Error(`HTTP ${status}`);
+    const strings = (list) => (Array.isArray(list) ? list.filter((f) => typeof f === "string") : []);
+    const friends = new Set(strings(body.friends));
+    const entry = { friends, related: new Set([...friends, ...strings(body.pending)]), until: Date.now() + CACHE_MS };
+    friendCache.delete(uuid);
+    friendCache.set(uuid, entry);
+    if (friendCache.size > 10000) friendCache.delete(friendCache.keys().next().value);
+    return entry;
+  } catch (err) {
+    log("friends_failed", { error: String(err.message || err) });
+    return hit || NO_FRIENDS;
+  }
+}

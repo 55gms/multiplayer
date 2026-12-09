@@ -88,8 +88,33 @@ export function authenticate(peer, opCode, params, role) {
   });
 }
 
+// 4.46's Photon Chat (friends' presence and invites, chat.js) asks the same
+// name server with its own AppId and is sent to /chat. A chat user id is the
+// plain 55GMS uuid, the id the game's friend list holds; it is only ever
+// taken from a verified account or a chat token, never from what the client
+// asks for. Guests get a throwaway id and no friends.
+export const CHAT_APP_ID = "a91bc262-1acd-4909-9b09-03afb98ee202";
+const reserved = (id) => id.startsWith("gms:") || id.startsWith("chat:");
+
+function finishChat(peer, opCode, role, account, token) {
+  let userId;
+  if (account) userId = account.uuid;
+  else if (token?.userId.startsWith("chat:")) userId = token.userId.slice(5);
+  else userId = `guest:${randomUUID()}`;
+  peer.state.userId = userId;
+  peer.state.account = account || (token && !userId.startsWith("guest:") ? { uuid: userId } : null);
+  peer.state.authenticated = true;
+  const out = new Map([
+    [Param.UserId, userId],
+    [Param.Secret, makeToken(`chat:${userId}`, BUILD_446)],
+  ]);
+  if (role === "ns") out.set(Param.Address, address(peer, "chat"));
+  peer.respond(opCode, Err.Ok, out);
+}
+
 function finishAuthenticate(peer, opCode, params, role, account) {
   const token = readToken(params.get(Param.Token));
+  if (role === "chat" || params.get(Param.ApplicationId) === CHAT_APP_ID) return finishChat(peer, opCode, role, account, token);
   const known = token?.userId;
   const asked = params.get(Param.UserId);
   // The name server and master are told the AppVersion; the game server
@@ -98,8 +123,8 @@ function finishAuthenticate(peer, opCode, params, role, account) {
   peer.state.build = typeof version === "string" ? buildOf(version) : token?.build || BUILD_3800;
   let userId;
   if (account) userId = `gms:${account.uuid}`;
-  else if (known && !known.startsWith("gms:")) userId = known;
-  else if (typeof asked === "string" && asked && !asked.startsWith("gms:")) userId = asked.slice(0, 64);
+  else if (known && !reserved(known)) userId = known;
+  else if (typeof asked === "string" && asked && !reserved(asked)) userId = asked.slice(0, 64);
   else userId = randomUUID();
   peer.state.userId = userId;
   peer.state.account = account;

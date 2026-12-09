@@ -99,7 +99,9 @@ const reserved = (id) => id.startsWith("gms:") || id.startsWith("chat:");
 function finishChat(peer, opCode, role, account, token) {
   let userId;
   if (account) userId = account.uuid;
-  else if (token?.userId.startsWith("chat:")) userId = token.userId.slice(5);
+  // Only a chat token (4.46-marked) names a chat user: an older token for a
+  // "chat:" id asked for before such ids were reserved does not.
+  else if (token?.build === BUILD_446 && token.userId.startsWith("chat:")) userId = token.userId.slice(5);
   else userId = `guest:${randomUUID()}`;
   peer.state.userId = userId;
   peer.state.account = account || (token && !userId.startsWith("guest:") ? { uuid: userId } : null);

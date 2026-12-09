@@ -99,7 +99,7 @@ const friendCache = new Map(); // uuid -> { friends, related, until }
 export async function friendsOf(uuid, fresh = false) {
   if (!accountsEnabled || typeof uuid !== "string") return NO_FRIENDS;
   const hit = friendCache.get(uuid);
-  if (!fresh && hit && hit.until > Date.now()) return hit.friends;
+  if (!fresh && hit && hit.until > Date.now()) return hit;
   try {
     const { status, body } = await call("friends", { uuid }, VERIFY_MS);
     if (status !== 200 || !Array.isArray(body.friends)) throw new Error(`HTTP ${status}`);

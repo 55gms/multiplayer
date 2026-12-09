@@ -775,7 +775,13 @@ impl Peer {
             && (self.context.role == Role::Chat
                 || request.params.get(&224).and_then(Value::text) == Some(CHAT_APP_ID))
         {
-            return self.authenticate_chat(request, account, token.map(|(id, _)| id));
+            // Only a chat token (4.46-marked) names a chat user: an older
+            // token for a "chat:" id asked for before such ids were
+            // reserved does not.
+            let chat_token = token
+                .filter(|(_, build)| *build == BUILD_446)
+                .map(|(id, _)| id);
+            return self.authenticate_chat(request, account, chat_token);
         }
         let context = &self.context;
         // The name server and master are told the AppVersion; the game
@@ -904,6 +910,20 @@ impl Peer {
                     params,
                     unix_millis() as u64,
                 )
+            }
+            // The room takes the client's build from its login.
+            Role::Game
+                if self.context.game == GameMode::OneVOne
+                    && !self.authenticated
+                    && matches!(op, 226 | 227) =>
+            {
+                Answer::Frames(vec![response(
+                    3,
+                    op,
+                    -3,
+                    Some("Not authenticated".into()),
+                    &Params::new(),
+                )])
             }
             Role::Game => {
                 let mut server = self.photon.server(self.context.game);

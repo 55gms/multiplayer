@@ -404,6 +404,8 @@ export function gameOp(peer, opCode, params, rawParams) {
       return authenticate(peer, opCode, params, "game");
     case Op.CreateGame:
     case Op.JoinGame:
+      // The room takes the client's build from its login (rooms.js).
+      if (!peer.state.authenticated) return peer.respond(opCode, Err.OperationNotAllowedInCurrentState, new Map(), "Not authenticated");
       return enter(peer, opCode, params);
     case Op.Leave:
       return leave(peer, true, opCode);

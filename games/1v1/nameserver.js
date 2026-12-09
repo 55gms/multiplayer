@@ -38,38 +38,34 @@ function sign(payload) {
   return createHmac("sha256", SECRET).update(payload).digest("base64url");
 }
 
-function makeToken(userId, build = BUILD_3800) {
-  const payload = `${Buffer.from(userId).toString("base64url")}.${Date.now() + TOKEN_MS}${build === BUILD_446 ? ".446" : ""}`;
+// Tokens carry a ".446" marker: tokens of the 3.800 build, which had none,
+// are no longer taken.
+function makeToken(userId) {
+  const payload = `${Buffer.from(userId).toString("base64url")}.${Date.now() + TOKEN_MS}.446`;
   return `${payload}.${sign(payload)}`;
 }
 
-// { userId, build } of a token, or null.
+// { userId } of a token, or null.
 function readToken(token) {
   if (typeof token !== "string" || token.length > 300) return null;
   const parts = token.split(".");
-  if (parts.length !== 3 && !(parts.length === 4 && parts[2] === "446")) return null;
+  if (parts.length !== 4 || parts[2] !== "446") return null;
   const payload = parts.slice(0, -1).join(".");
   const want = Buffer.from(sign(payload));
   const got = Buffer.from(parts.at(-1));
   if (want.length !== got.length || !timingSafeEqual(want, got)) return null;
   if (!(Number(parts[1]) > Date.now())) return null;
-  return {
-    userId: Buffer.from(parts[0], "base64url").toString(),
-    build: parts.length === 4 ? BUILD_446 : BUILD_3800,
-  };
+  return { userId: Buffer.from(parts[0], "base64url").toString() };
 }
 
-// The game build a client is: 4.46 sends AppVersion "0.287_2.42" (and its
-// chat "0.287"), 3.800 anything else. Rooms are kept apart by build, and the
-// referee reads each build's own RPC list (referee.js).
-export const BUILD_3800 = "3.800";
+// The one build served: 1v1.LOL 4.46, AppVersion "0.287_2.42" (its chat
+// "0.287"). Any other version (the retired 3.800) is refused.
 export const BUILD_446 = "4.46";
-export function buildOf(appVersion) {
-  return typeof appVersion === "string" && appVersion.startsWith("0.287") ? BUILD_446 : BUILD_3800;
-}
+const supported = (appVersion) => typeof appVersion === "string" && appVersion.startsWith("0.287");
 
 // Authenticate is answered the same way on every role: who you are, and a
-// token. Any AppId and version is accepted. Once per connection.
+// token. Any AppId is accepted; the version must be 4.46's. Once per
+// connection.
 //
 // A connection with ?gms=<55GMS game token> is that account's (accounts.js):
 // its user id is "gms:<uuid>" and its name the handle. Nobody else can take
@@ -99,16 +95,14 @@ const reserved = (id) => id.startsWith("gms:") || id.startsWith("chat:");
 function finishChat(peer, opCode, role, account, token) {
   let userId;
   if (account) userId = account.uuid;
-  // Only a chat token (4.46-marked) names a chat user: an older token for a
-  // "chat:" id asked for before such ids were reserved does not.
-  else if (token?.build === BUILD_446 && token.userId.startsWith("chat:")) userId = token.userId.slice(5);
+  else if (token?.userId.startsWith("chat:")) userId = token.userId.slice(5);
   else userId = `guest:${randomUUID()}`;
   peer.state.userId = userId;
   peer.state.account = account || (token && !userId.startsWith("guest:") ? { uuid: userId } : null);
   peer.state.authenticated = true;
   const out = new Map([
     [Param.UserId, userId],
-    [Param.Secret, makeToken(`chat:${userId}`, BUILD_446)],
+    [Param.Secret, makeToken(`chat:${userId}`)],
   ]);
   if (role === "ns") out.set(Param.Address, address(peer, "chat"));
   peer.respond(opCode, Err.Ok, out);
@@ -120,9 +114,11 @@ function finishAuthenticate(peer, opCode, params, role, account) {
   const known = token?.userId;
   const asked = params.get(Param.UserId);
   // The name server and master are told the AppVersion; the game server
-  // only gets the token.
+  // only gets the token, which only this server hands out.
   const version = params.get(Param.AppVersion);
-  peer.state.build = typeof version === "string" ? buildOf(version) : token?.build || BUILD_3800;
+  if (version === undefined ? !token : !supported(version)) {
+    return peer.respond(opCode, Err.InvalidAuthentication, new Map(), "This version of 1v1.LOL is no longer supported: reload the page");
+  }
   let userId;
   if (account) userId = `gms:${account.uuid}`;
   else if (known && !reserved(known)) userId = known;
@@ -135,7 +131,7 @@ function finishAuthenticate(peer, opCode, params, role, account) {
   if (role !== "ns") connected(peer);
   const out = new Map([
     [Param.UserId, userId],
-    [Param.Secret, makeToken(userId, peer.state.build)],
+    [Param.Secret, makeToken(userId)],
   ]);
   // PUN takes the player's name from the name server's and master's answer.
   if (role !== "game" && peer.state.name) out.set(Param.Nickname, peer.state.name);

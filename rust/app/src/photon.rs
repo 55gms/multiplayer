@@ -41,14 +41,13 @@ const AUTHENTICATE_ONCE: u8 = 231;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const TOKEN_LIFETIME_MS: u128 = 12 * 60 * 60 * 1000;
 
-// The 1v1.lol builds served side by side. 4.46 sends AppVersion
-// "0.287_2.42" (its chat "0.287"); anything else is 3.800. Rooms, searches
-// and lists never mix builds, and the referee reads each build's own RPCs.
-const BUILD_3800: &str = "3.800";
+// The one 1v1.lol build served: 4.46, AppVersion "0.287_2.42" (its chat
+// "0.287"). Any other version (the retired 3.800) is refused, and so is a
+// token without the ".446" mark 1v1 tokens carry.
 const BUILD_446: &str = "4.46";
 
-fn build_of(version: &str) -> &'static str {
-    if version.starts_with("0.287") { BUILD_446 } else { BUILD_3800 }
+fn supported(version: &str) -> bool {
+    version.starts_with("0.287")
 }
 
 // 4.46's Photon Chat (friends, photon/chat.rs) asks the name server with this
@@ -196,27 +195,28 @@ impl Photon {
         })
     }
 
-    /// "<user b64url>.<expiry>[.446].<hmac>": the user id and the build.
-    fn issue(&self, user: &str, build: &str) -> String {
+    /// "<user b64url>.<expiry>.446.<hmac>". Tokens without the mark (Smash
+    /// Karts' from before it, 1v1 3.800's) are read as unmarked.
+    fn issue(&self, user: &str) -> String {
         let payload = format!(
-            "{}.{}{}",
+            "{}.{}.446",
             URL_SAFE_NO_PAD.encode(user),
             unix_millis() + TOKEN_LIFETIME_MS,
-            if build == BUILD_446 { ".446" } else { "" }
         );
         let signature = URL_SAFE_NO_PAD.encode(hmac::sign(&self.key, payload.as_bytes()));
         format!("{payload}.{signature}")
     }
 
-    fn read(&self, token: &str) -> Option<(String, &'static str)> {
+    /// The user id, and whether the token carries the ".446" mark.
+    fn read(&self, token: &str) -> Option<(String, bool)> {
         if token.len() > 300 {
             return None;
         }
         let (payload, signature) = token.rsplit_once('.')?;
         let (id, rest) = payload.split_once('.')?;
-        let (expires, build) = match rest.split_once('.') {
-            None => (rest, BUILD_3800),
-            Some((expires, "446")) => (expires, BUILD_446),
+        let (expires, marked) = match rest.split_once('.') {
+            None => (rest, false),
+            Some((expires, "446")) => (expires, true),
             Some(_) => return None,
         };
         let signature = URL_SAFE_NO_PAD.decode(signature).ok()?;
@@ -226,7 +226,7 @@ impl Photon {
         }
         Some((
             String::from_utf8_lossy(&URL_SAFE_NO_PAD.decode(id).ok()?).into_owned(),
-            build,
+            marked,
         ))
     }
 }
@@ -406,7 +406,6 @@ struct Peer {
     authenticated: bool,
     // The plain 55GMS uuid on a chat connection (photon/chat.rs).
     chat_uuid: Option<String>,
-    app_id: Option<String>,
     app_version: Option<String>,
     game_address: String,
     remote_address: String,
@@ -558,7 +557,6 @@ impl Photon {
             auth: None,
             authenticated: false,
             chat_uuid: None,
-            app_id: None,
             app_version: None,
             game_address: address(&context.host, context.game, "game"),
             remote_address: address(&context.host, context.game, "remote"),
@@ -745,9 +743,6 @@ impl Peer {
 
     fn verify(&mut self, request: Auth) -> AuthFuture {
         if self.context.role == Role::Master {
-            if let Some(app) = request.params.get(&224).and_then(Value::text) {
-                self.app_id = Some(utf16_prefix(app, 64));
-            }
             if let Some(version) = request.params.get(&220).and_then(Value::text) {
                 self.app_version = Some(utf16_prefix(version, 64));
             }
@@ -775,25 +770,31 @@ impl Peer {
             && (self.context.role == Role::Chat
                 || request.params.get(&224).and_then(Value::text) == Some(CHAT_APP_ID))
         {
-            // Only a chat token (4.46-marked) names a chat user: an older
-            // token for a "chat:" id asked for before such ids were
-            // reserved does not.
-            let chat_token = token
-                .filter(|(_, build)| *build == BUILD_446)
-                .map(|(id, _)| id);
+            // Only a marked chat token names a chat user: an older token
+            // for a "chat:" id asked for before such ids were reserved does
+            // not.
+            let chat_token = token.filter(|(_, marked)| *marked).map(|(id, _)| id);
             return self.authenticate_chat(request, account, chat_token);
         }
         let context = &self.context;
         // The name server and master are told the AppVersion; the game
-        // server only gets the token.
-        let build = request
-            .params
-            .get(&220)
-            .and_then(Value::text)
-            .map(build_of)
-            .or(token.as_ref().map(|(_, build)| *build))
-            .unwrap_or(BUILD_3800);
-        self.game.build = build;
+        // server only gets the token, which only this server hands out.
+        if one {
+            let current = match request.params.get(&220).and_then(Value::text) {
+                Some(version) => supported(version),
+                None => token.as_ref().is_some_and(|(_, marked)| *marked),
+            };
+            if !current {
+                self.emit(response(
+                    3,
+                    request.op,
+                    32767,
+                    Some("This version of 1v1.LOL is no longer supported: reload the page".into()),
+                    &Params::new(),
+                ));
+                return;
+            }
+        }
         // Nobody else can take an account's ("gms:") or chat ("chat:") id.
         let reserved = |id: &str| id.starts_with("gms:") || id.starts_with("chat:");
         let known = token.map(|(id, _)| id).filter(|id| !one || !reserved(id));
@@ -850,7 +851,7 @@ impl Peer {
         }
         let mut values = Params::from([
             (225, Value::String(user.clone())),
-            (221, Value::String(self.photon.issue(&user, build))),
+            (221, Value::String(self.photon.issue(&user))),
         ]);
         if context.role != Role::Game
             && let Some(name) = name
@@ -983,18 +984,14 @@ impl Peer {
     fn launch_remote(&self, initial: Vec<u8>) -> RemoteFuture {
         let photon = self.photon.clone();
         let mode = self.context.game;
-        let build = self.game.build;
         let user = self.game.user_id.clone();
-        let app_id = self.app_id.clone();
         let app_version = self.app_version.clone();
         Box::pin(async move {
             let link = photon
                 .remote
                 .open_master(MasterLogin {
                     mode,
-                    build,
                     user: &user,
-                    app_id: app_id.as_deref(),
                     app_version: app_version.as_deref(),
                 })
                 .await;
@@ -1038,7 +1035,6 @@ fn identity<'a>(
         ratings: account.map(|account| &account.ratings),
         address,
         game: context.game,
-        remote_enabled: remote.enabled(context.game, game.build),
-        build: game.build,
+        remote_enabled: remote.enabled(context.game),
     }
 }

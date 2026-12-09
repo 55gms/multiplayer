@@ -1,7 +1,7 @@
 // The queue on another 1v1.lol server. A casual search that finds no room
 // here is sent to another public Photon server for the game (by default
-// 1v1.lol Reloaded's, wss://ws.onecloudcdn.site/ns), so a lone 55GMS player
-// still finds an opponent:
+// 1v1.lol Reloaded's 4.46 server, wss://1v1lolreloaded.com/ws/ns), so a lone
+// 55GMS player still finds an opponent:
 //
 // - master: this connection logs in to the other name server and master
 //   (Authenticate with REMOTE.name as the nickname, the name that server
@@ -16,11 +16,13 @@
 //   same one for the whole connection), and the
 //   player keeps their own name on their own screen.
 //
-// Build 4.46 goes to Reloaded's own 4.46 server instead (TARGETS below);
-// each build only ever meets its own build there too.
+// Reloaded's rooms are split by AppVersion, so our player only meets 4.46
+// players there. Its name server wants the build and an anonymous player id
+// in the URL; its master and game servers are on a second host
+// (MP_1V1_REMOTE_HOSTS).
 //
 // Connections say they come from https://55gms.com. Since about December
-// 2026 both Reloaded servers ignore logins from origins other than their
+// 2026 Reloaded's servers ignore logins from origins other than their
 // own, so the login times out (LOGIN_TIMEOUT_MS) and the player searches
 // here; that is left as it is unless Reloaded lets 55GMS in.
 //
@@ -41,8 +43,8 @@ import { BUILD_446 } from "./nameserver.js";
 
 const MAGIC = 0xf3;
 const SUBPROTOCOL = "GpBinaryV18";
-const APP_ID = "82620531-8737-4824-8fd2-a4d29e2417d8";
-const APP_VERSION = "3.800";
+const APP_ID = "748df142-c087-424c-b6ca-b57f4b0db24d";
+const APP_VERSION = "0.287_2.42";
 
 function remoteUrl(name, fallback) {
   const value = process.env[name] ?? fallback;
@@ -55,38 +57,18 @@ function remoteUrl(name, fallback) {
   }
 }
 
-const URL_ = remoteUrl("MP_1V1_REMOTE_URL", "wss://ws.onecloudcdn.site/ns");
+const URL_ = remoteUrl("MP_1V1_REMOTE_URL", "wss://1v1lolreloaded.com/ws/ns");
 export const REMOTE = {
   enabled: Boolean(URL_),
   url: URL_?.toString() || null,
-  host: URL_?.host || null,
+  hosts: new Set(URL_ ? [URL_.host, ...(process.env.MP_1V1_REMOTE_HOSTS ?? "ws.1v1lolreloaded.com").split(",").filter(Boolean)] : []),
   name: (process.env.MP_1V1_REMOTE_NAME || "55gms.com").slice(0, 32),
   region: process.env.MP_1V1_REMOTE_REGION || "us",
 };
 
-// Build 4.46 goes to 1v1.lol Reloaded's own server, which serves that build
-// (its rooms are split by AppVersion, so only a 4.46 player meets theirs).
-// Its name server wants the build and an anonymous player id in the URL;
-// its master and game servers are on a second host.
-const URL_446 = remoteUrl("MP_1V1_REMOTE_446_URL", "wss://1v1lolreloaded.com/ws/ns");
-const TARGETS = {
-  "3.800": REMOTE.enabled ? { url: REMOTE.url, hosts: new Set([REMOTE.host]), appId: null } : null,
-  [BUILD_446]: URL_446
-    ? {
-        url: URL_446.toString(),
-        hosts: new Set([URL_446.host, ...(process.env.MP_1V1_REMOTE_446_HOSTS ?? "ws.1v1lolreloaded.com").split(",").filter(Boolean)]),
-        appId: "748df142-c087-424c-b6ca-b57f4b0db24d",
-      }
-    : null,
-};
-
-// Whether a player of this build can be sent to another server.
-export function remoteEnabled(build) {
-  return Boolean(TARGETS[build] || (!build && TARGETS["3.800"]));
-}
-
-function targetOf(build) {
-  return TARGETS[build] || (!build ? TARGETS["3.800"] : null);
+// Whether a player can be sent to another server.
+export function remoteEnabled() {
+  return REMOTE.enabled;
 }
 
 // The anonymous id Reloaded's name server asks for: stable for a player
@@ -113,10 +95,10 @@ export const remoteStats = { masters: 0, games: 0 };
 
 // The other server only ever hands out addresses on its own hosts; anything
 // else is refused, so this never dials somewhere a client picked.
-function allowed(addr, hosts) {
+function allowed(addr) {
   try {
     const u = new URL(addr);
-    return (u.protocol === "wss:" || u.protocol === "ws:") && hosts.has(u.host);
+    return (u.protocol === "wss:" || u.protocol === "ws:") && REMOTE.hosts.has(u.host);
   } catch {
     return false;
   }
@@ -179,7 +161,7 @@ function ask(ws, opCode, params) {
 
 // --- tickets: a game server address and the login it needs --------------
 
-const tickets = new Map(); // id -> { address, hosts, build, token, userId, account, at }
+const tickets = new Map(); // id -> { address, token, userId, account, at }
 
 function issueTicket(entry) {
   const now = Date.now();
@@ -201,22 +183,16 @@ function ticket(id) {
 // Resolves with { send(buf), close() }; the master's messages go to the
 // player from then on. Rejects if either login fails.
 export async function openRemoteMaster(peer) {
-  const build = peer.state.build;
-  const target = targetOf(build);
-  if (!target) throw new Error("no remote server for this build");
-  const appId = target.appId || (typeof peer.state.appId === "string" ? peer.state.appId : APP_ID);
-  const appVersion = typeof peer.state.appVersion === "string" ? peer.state.appVersion : APP_VERSION;
+  if (!REMOTE.enabled) throw new Error("no remote server");
   const login = new Map([
-    [Param.ApplicationId, appId],
-    [Param.AppVersion, appVersion],
+    [Param.ApplicationId, APP_ID],
+    [Param.AppVersion, typeof peer.state.appVersion === "string" ? peer.state.appVersion : APP_VERSION],
     [Param.Nickname, REMOTE.name],
   ]);
 
-  const nsUrl = new URL(target.url);
-  if (build === BUILD_446) {
-    nsUrl.searchParams.set("bv", BUILD_446);
-    nsUrl.searchParams.set("gaid", gaidOf(peer));
-  }
+  const nsUrl = new URL(REMOTE.url);
+  nsUrl.searchParams.set("bv", BUILD_446);
+  nsUrl.searchParams.set("gaid", gaidOf(peer));
   const ns = connect(nsUrl.toString());
   ns.on("error", () => {});
   let auth;
@@ -226,7 +202,7 @@ export async function openRemoteMaster(peer) {
     ns.terminate();
   }
   const masterAddress = auth.params.get(Param.Address);
-  if (auth.rc !== Err.Ok || !allowed(masterAddress, target.hosts)) throw new Error(`name server refused (${auth.rc} ${auth.debug || ""})`);
+  if (auth.rc !== Err.Ok || !allowed(masterAddress)) throw new Error(`name server refused (${auth.rc} ${auth.debug || ""})`);
 
   const master = connect(masterAddress);
   master.on("error", () => {});
@@ -277,11 +253,11 @@ export async function openRemoteMaster(peer) {
     if (typeof res.params.get(Param.Token) === "string") state.token = res.params.get(Param.Token);
     const gameAddress = res.params.get(Param.Address);
     if (res.rc !== Err.Ok || typeof gameAddress !== "string") return peer.sendBytes(buf);
-    if (!allowed(gameAddress, target.hosts)) {
+    if (!allowed(gameAddress)) {
       log("remote_bad_address", { peer: peer.id, op: res.opCode });
       return peer.respond(res.opCode, Err.InternalServerError);
     }
-    const id = issueTicket({ address: gameAddress, hosts: target.hosts, build, token: state.token, userId: state.userId, account: peer.state.account || null });
+    const id = issueTicket({ address: gameAddress, token: state.token, userId: state.userId, account: peer.state.account || null });
     res.raw.delete(Param.Address);
     log("remote_room", { peer: peer.id, op: res.opCode, room: res.params.get(Param.RoomName) });
     peer.respond(res.opCode, res.rc, new Map([[Param.Address, `${address(peer, "remote")}?ticket=${id}`]]), res.debug, res.raw);
@@ -429,7 +405,7 @@ function relay(client, t, ip) {
   let done = false;
   let authed = false;
   const names = { own: null, actorNr: null, opponents: new Map() };
-  const watch = remoteReferee(t.account, t.build);
+  const watch = remoteReferee(t.account);
   const upstream = connect(t.address);
   remoteStats.games++;
 
@@ -518,7 +494,7 @@ setInterval(() => {
 
 export function remoteGameUpgrade(req, socket, head) {
   const t = ticket(new URL(req.url || "/", "http://x").searchParams.get("ticket"));
-  if (!t || !allowed(t.address, t.hosts)) return socket.destroy();
+  if (!t || !allowed(t.address)) return socket.destroy();
   const ip = clientIp(req);
   const release = acceptConnection(ip);
   if (!release) {

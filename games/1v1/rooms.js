@@ -74,9 +74,6 @@ export class Room {
     this.listed = null; // string[] of custom keys shown in the lobby
     this.flags = RoomFlag.DeleteCacheOnLeave;
     this.lobbyName = "";
-    // The game build of the player who made it (nameserver.js buildOf):
-    // 3.800 and 4.46 never share a room.
-    this.build = "3.800";
     this.lobbyType = 0;
     this.actors = new Map();
     this.nextActorNr = 1;
@@ -238,10 +235,9 @@ class Registry {
   }
 
   // The oldest open, visible room with space whose properties match.
-  findRandom(expected, userId, lobbyName = "", sql = null, accept = null, build = "3.800") {
+  findRandom(expected, userId, lobbyName = "", sql = null, accept = null) {
     for (const room of this.rooms.values()) {
       if (!room.isOpen || !room.isVisible) continue;
-      if (room.build !== build) continue;
       if (accept && !accept(room)) continue;
       if ((room.lobbyName || "") !== (lobbyName || "")) continue;
       if (room.actors.size === 0 && room.liveReservations() === 0) continue;
@@ -256,11 +252,11 @@ class Registry {
   }
 
   // The open ranked room whose creator's rating is closest to `rating`.
-  closestRanked(expected, userId, lobbyName, sql, rating, build = "3.800") {
+  closestRanked(expected, userId, lobbyName, sql, rating) {
     let best = null;
     for (const room of this.rooms.values()) {
       if (!room.ranked) continue;
-      if (this.findRandom(expected, userId, lobbyName, sql, (r) => r === room, build) !== room) continue;
+      if (this.findRandom(expected, userId, lobbyName, sql, (r) => r === room) !== room) continue;
       if (!best || Math.abs(room.creatorRating - rating) < Math.abs(best.creatorRating - rating)) best = room;
     }
     return best;
@@ -276,8 +272,8 @@ class Registry {
     return false;
   }
 
-  visibleRooms(lobbyName = "", build = "3.800") {
-    return [...this.rooms.values()].filter((r) => r.build === build && r.isVisible && r.actors.size > 0 && (r.lobbyName || "") === (lobbyName || ""));
+  visibleRooms(lobbyName = "") {
+    return [...this.rooms.values()].filter((r) => r.isVisible && r.actors.size > 0 && (r.lobbyName || "") === (lobbyName || ""));
   }
 
   players() {

@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use indexmap::IndexMap;
 
 use super::referee::Referee;
-use super::{BUILD_3800, uuid};
+use super::uuid;
 pub(super) use super::wire::table_set as set;
 use super::wire::{Table, Value, Writer};
 
@@ -235,9 +235,6 @@ pub(super) struct Room {
     pub(super) mode: Option<String>,
     pub(super) creator_rating: f64,
     pub(super) referee: Referee,
-    // The game build of the player who made it (photon.rs build_of): 3.800
-    // and 4.46 never share a room.
-    pub(super) build: &'static str,
 }
 
 impl Room {
@@ -268,7 +265,6 @@ impl Room {
             mode: None,
             creator_rating: 0.0,
             referee: Referee::default(),
-            build: BUILD_3800,
         }
     }
 
@@ -457,10 +453,8 @@ impl Room {
         lobby_name: &str,
         sql: &[SqlCondition],
         now: u64,
-        build: &str,
     ) -> bool {
-        self.build == build
-            && self.lobby_name == lobby_name
+        self.lobby_name == lobby_name
             && (!self.actors.is_empty() || self.live_reservations(None, now) != 0)
             && self.has_space_for(user_id, now)
             && self.matches(expected)
@@ -539,11 +533,9 @@ impl Registry {
     pub(super) fn visible_rooms<'a>(
         &'a self,
         lobby_name: &'a str,
-        build: &'a str,
     ) -> impl Iterator<Item = &'a Room> {
         self.rooms.values().filter(move |room| {
-            room.build == build
-                && room.is_visible
+            room.is_visible
                 && !room.actors.is_empty()
                 && room.lobby_name == lobby_name
         })
@@ -564,14 +556,13 @@ impl Registry {
         lobby_name: &str,
         sql: &[SqlCondition],
         now: u64,
-        build: &str,
         mut accept: impl FnMut(&Room) -> bool,
     ) -> Option<&mut Room> {
         self.rooms.values_mut().find_map(|room| {
             (room.is_open
                 && room.is_visible
                 && accept(room)
-                && room.matches_search(expected, user_id, lobby_name, sql, now, build))
+                && room.matches_search(expected, user_id, lobby_name, sql, now))
             .then_some(room)
         })
     }
@@ -584,14 +575,13 @@ impl Registry {
         sql: &[SqlCondition],
         now: u64,
         rating: f64,
-        build: &str,
     ) -> Option<&mut Room> {
         let mut best: Option<(usize, f64)> = None;
         for (index, room) in self.rooms.values_mut().enumerate() {
             if room.ranked
                 && room.is_open
                 && room.is_visible
-                && room.matches_search(expected, user_id, lobby_name, sql, now, build)
+                && room.matches_search(expected, user_id, lobby_name, sql, now)
             {
                 let distance = (room.creator_rating - rating).abs();
                 if best.is_none_or(|(_, closest)| distance < closest) {

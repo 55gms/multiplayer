@@ -13,20 +13,17 @@
 // time with nobody dead is a draw, and one a client ends early with nobody
 // dead counts for nobody.
 //
-// The two builds number their RPCs differently (docs/1v1-match-events.md),
-// so each room is read with its own build's list. Each player's result also
-// carries challenge counters for 55GMS: buildings placed and seconds played.
+// RPCs are numbered as build 4.46 sends them (docs/1v1-match-events.md).
+// Each player's result also carries challenge counters for 55GMS:
+// buildings placed and seconds played.
 import { Hashtable, num } from "../../src/photon/protocol18.js";
 import { postMatch } from "./accounts.js";
 import { log } from "../../src/log.js";
 
 const RPC_EVENT = 200;
-// RPC indices by build: the hit (shooter -> victim's view), the death
-// ([dead, killer] from the dead player), the shot and a building placed.
-const RPCS = {
-  "3.800": { takeHit: 7, died: 24, shot: 17, build: 34 }, // TakeHit, PlayerDied, ShotOccured, CreateBuildingRemote
-  "4.46": { takeHit: 28, died: 21, shot: 11, build: 6 }, // TakeHit, PlayerDiedRemote, FireWeaponRemote, CreateBuildingRemote
-};
+// RPC indices: the hit (shooter -> victim's view), the death ([dead,
+// killer] from the dead player), the shot and a building placed.
+const RPC = { takeHit: 28, died: 21, shot: 11, build: 6 }; // TakeHit, PlayerDiedRemote, FireWeaponRemote, CreateBuildingRemote
 // Per-match caps on the counters (55GMS caps them again).
 const MAX_BUILDS = 5000;
 const MAX_SECONDS = 3600;
@@ -35,12 +32,9 @@ const SHOT_BEFORE_HIT_MS = 2000;
 const MAX_HITS_PER_SECOND = 15;
 // A 1v1 round lasts 3 minutes; a draw needs most of it to have run.
 const ROUND_MS = 170000;
-// Modes whose winner can be read, by build (recorded: docs/1v1-match-events.md);
-// the rest give nothing (no result posted).
-const READABLE = {
-  "3.800": new Set(["1v1", "1v1_Competitive"]),
-  "4.46": new Set(["1v1_Competitive"]),
-};
+// Modes whose winner can be read (recorded: docs/1v1-match-events.md); the
+// rest give nothing (no result posted).
+const READABLE = new Set(["1v1_Competitive"]);
 
 const matches = new WeakMap(); // room -> state
 
@@ -84,7 +78,6 @@ export function onEvent(room, actor, code, data) {
   const rpc = intOf(byteKeyed(data, 5));
   const args = byteKeyed(data, 4);
   const now = Date.now();
-  const RPC = RPCS[room.build] || RPCS["3.800"];
   if (rpc === RPC.shot) {
     s.shots.set(actor.actorNr, now);
     return;
@@ -150,7 +143,7 @@ function decide(room, reason) {
   const s = stateOf(room);
   if (s.posted) return;
   const mode = modeOf(room);
-  if (!mode || !(READABLE[room.build] || READABLE["3.800"]).has(mode)) return;
+  if (!mode || !READABLE.has(mode)) return;
   const actors = [...s.players.keys()].sort((a, b) => a - b);
   if (actors.length !== 2) return;
   s.posted = true;

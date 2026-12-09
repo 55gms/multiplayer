@@ -1,4 +1,4 @@
-// 1v1.lol (JustPlay.LOL, build 3.800, PUN 2): Photon name, master and game
+// 1v1.lol (JustPlay.LOL, build 4.46, PUN 2): Photon name, master and game
 // servers at /api/mp/1v1/{ns,master,game}, 4.46's Photon Chat at
 // /api/mp/1v1/chat (friends, chat.js), and /api/mp/1v1/remote, the relay
 // to another server's game server (remote.js).

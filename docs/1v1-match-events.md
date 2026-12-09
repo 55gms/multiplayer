@@ -1,8 +1,8 @@
 # What a 1v1.lol match sends
 
-This covers both builds the server hosts: 3.800 first, then 4.46 (below),
-which numbers its RPCs differently. Rooms carry their build
-(`nameserver.js` `buildOf`), and the referee reads each with its own list.
+The server hosts build 4.46 only (below). 3.800 is no longer served; its
+section is kept because 4.46's is described against it, and its RPC numbers
+are not used any more.
 
 ## Build 3.800
 
@@ -93,8 +93,7 @@ placed two walls first and the shooter broke them. The RPC names come from
 recordings (the IL2CPP names are obfuscated).
 
 4.46 logs in to the name server with AppVersion `0.287_2.42` (its Photon Chat
-with `0.287`); the master and game servers get only the token, which carries
-the build (`nameserver.js`).
+with `0.287`); the game server gets only the token (`nameserver.js`).
 
 ### Room properties
 
@@ -162,5 +161,5 @@ no damage amount, so damage dealt is not counted.
 | Mode              | Readable                                    |
 | ----------------- | ------------------------------------------- |
 | `1v1_Competitive` | yes, recorded                               |
-| others (casual `1v1`, `1v1_Clash`, …) | not recorded: treated as unreadable, as in 3.800 |
+| others (casual `1v1`, `1v1_Clash`, …) | not recorded: treated as unreadable |
 

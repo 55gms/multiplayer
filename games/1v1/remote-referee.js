@@ -25,7 +25,7 @@ function intOf(v) {
 
 // Returns { out(buf), in(buf), end() }, or null when there is nobody to
 // credit (a guest, or 55GMS accounts off).
-export function remoteReferee(account, build) {
+export function remoteReferee(account) {
   if (!accountsEnabled || !account?.uuid) return null;
   let room = null;
   let own = null;
@@ -61,7 +61,6 @@ export function remoteReferee(account, build) {
       name: `remote:${typeof name === "string" && name ? name.slice(0, 64) : randomBytes(9).toString("base64url")}`,
       created: Date.now(),
       ranked: false,
-      build: build || "3.800",
       props: new Hashtable(),
       actors: new Map(),
     };

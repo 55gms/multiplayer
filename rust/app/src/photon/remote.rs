@@ -27,6 +27,9 @@ use super::{
 use crate::transport::{MAX_MESSAGE_BYTES, RateLimiter};
 
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a login waits for its answer: logins that work answer within
+/// about 4 s, and a player waits this long when the other server is silent.
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(5);
 const HEARTBEAT: Duration = Duration::from_secs(20);
 const TICKET_TTL: Duration = Duration::from_secs(120);
 const LOGIN_TTL: Duration = Duration::from_secs(1800);
@@ -511,7 +514,7 @@ async fn connect(address: Url) -> Option<Upstream> {
 }
 
 async fn ask(socket: &mut Upstream, op: u8, frame: Vec<u8>) -> Option<OperationResponse> {
-    timeout(IO_TIMEOUT, async {
+    timeout(LOGIN_TIMEOUT, async {
         socket.send(Message::Binary(frame.into())).await.ok()?;
         while let Some(Ok(message)) = socket.next().await {
             let reply = match message {

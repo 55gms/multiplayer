@@ -15,6 +15,7 @@ One server for the multiplayer games on [55GMS](https://github.com/55gms/55GMS).
 | Bike Bros                            | `/api/mp/bikebros/play`, `/api/mp/bikebros/ping`                                          | Kart Bros's session server, with its own sessions                                  |
 | Fartnership                          | `/api/mp/fartnership/ws`, `/api/mp/fartnership/api/presence`                              | JSON over WebSocket; rooms by 4-letter code, the game's own world runs here       |
 | Krillion: Puffer Party               | `/api/mp/krillion/rooms`, `/quick-play`, `/rating`, `/activity`, `/rooms/<code>/join`, `/act`, `/ws` | JSON over HTTP and WebSocket (`docs/krillion-party.md`); the game runs here       |
+| nitro.car                            | `/api/mp/nitro/regions`, `/presence`, `/matchmaking/*`, `/r/<region>/rooms/{party,match}/*` | JSON + binary frames over HTTP and WebSocket; authoritative 120 Hz sim here with 10 s local queue before client Wisp fallback |
 
 `GET /api/mp/health` reports the games and open connections.
 
@@ -51,6 +52,7 @@ MP_DEBUG=1 node .     # also log every operation with its parameters
 - `games/smashkarts/` the three Photon roles for Smash Karts (copies of 1v1's `rooms.js`, `game.js` and `presence.js`, without the referee and ranked code), and `remote.js`, the relay to the official Photon cloud
 - `games/kartbros/` Kart Bros's session server, also Bike Bros's: `wire.js` (frames, MemoryPack, the message ids and fields) and `index.js` (`sessionGame(name)`: sessions, members, host, relay)
 - `games/krillion/` Puffer Party: the rules (`room.js`), rooms, quick play and sockets (`index.js`), the categories read from 55GMS (`pool.js`) and 55GMS accounts and ratings (`accounts.js`); `docs/krillion-party.md`
+- `games/nitro/` nitro.car: parties, private matches, party-vs-bots, the 10 s local matchmaking queue (`index.js`), authoritative 120 Hz match rooms (`match.js`), and the game's own WASM simulation (`sim.js`, `mt9sAKpN.wasm`) built from the client bundles by `tools/nitro-sim.mjs`
 - `games/1v1/` the three Photon roles over one in-memory room registry (`rooms.js`), 55GMS accounts (`accounts.js`), the match referee (`referee.js`) and Photon Chat for 4.46's friends (`chat.js`)
 
 ## 1v1.lol

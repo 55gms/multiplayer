@@ -61,6 +61,7 @@ pub struct Master {
     pub registry: Registry,
     lobby_peers: IndexSet<u64>,
     creators: IndexMap<u64, (String, u64)>,
+    remote_searches: IndexMap<u64, String>,
     online: IndexMap<String, IndexSet<u64>>,
     user_rooms: IndexMap<String, String>,
 }
@@ -114,6 +115,7 @@ impl Master {
     pub fn disconnected(&mut self, peer: u64, user: &str) {
         self.lobby_peers.shift_remove(&peer);
         self.creators.shift_remove(&peer);
+        self.remote_searches.shift_remove(&peer);
         if let Some(peers) = self.online.get_mut(user) {
             peers.shift_remove(&peer);
             if peers.is_empty() {
@@ -238,11 +240,10 @@ impl Master {
                 rating(identity, mode),
             )
         } else {
-            let party = if search.party.is_empty() {
-                vec![identity.user.to_owned()]
-            } else {
-                search.party.clone()
-            };
+            let mut party = search.party.clone();
+            if !party.iter().any(|member| member == identity.user) {
+                party.push(identity.user.to_owned());
+            }
             let one = identity.game == GameMode::OneVOne;
             self.registry.find_random(
                 expected,
@@ -294,20 +295,37 @@ impl Master {
         }
     }
 
-    pub fn on_remote_failure(
+    // A local room (or its creator) may have appeared during either login.
+    // Only forward the search when it is still alone and login succeeded.
+    pub fn finish_remote_login(
         &mut self,
         client: &mut MasterClient,
         identity: &Identity<'_>,
+        connected: bool,
         now: u64,
     ) -> Answer {
+        self.remote_searches.shift_remove(&identity.peer);
         let Some(search) = client.remote_pending.take() else {
             return Answer::Unhandled;
         };
         if identity.game == GameMode::OneVOne {
-            self.no_match(identity, search, now)
-        } else {
-            self.create_from_search(client, identity, &search.params, now)
+            if let Some(found) = self.search(identity, &search, now) {
+                return found;
+            }
+            if self.creator_pending(identity.peer, &search, now) {
+                client.waiting = Some(PendingSearch {
+                    until: now + search_wait(&search),
+                    search,
+                });
+                return Answer::Frames(Vec::new());
+            }
+            if !connected {
+                return self.no_match(identity, search, now);
+            }
+        } else if !connected {
+            return self.create_from_search(client, identity, &search.params, now);
         }
+        Answer::Remote
     }
 
     pub fn handle(
@@ -416,8 +434,16 @@ impl Master {
                 }
                 if identity.remote_enabled
                     && search.ranked_mode.is_none()
-                    && search.party.len() <= 1
+                    && search.party.iter().all(|member| member == identity.user)
                 {
+                    if one {
+                        // The second search creates here. The first rechecks
+                        // local rooms when its remote login finishes.
+                        if self.remote_searches.values().any(|key| key == &search.key) {
+                            return self.no_match(identity, search, now);
+                        }
+                        self.remote_searches.insert(identity.peer, search.key.clone());
+                    }
                     client.remote_pending = Some(search);
                     return Answer::Remote;
                 }

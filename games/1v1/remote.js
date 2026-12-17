@@ -5,8 +5,8 @@
 //
 // - master: this connection logs in to the other name server and master
 //   (Authenticate with REMOTE.name as the nickname, the name that server
-//   lists us under), then passes the player's master operations through
-//   unchanged. The game server address in its answers becomes
+//   lists us under), then forwards JoinRandomGame and, if needed,
+//   the following CreateGame. The game server address in its answers becomes
 //   /api/mp/1v1/remote?ticket=…, on this host.
 // - game: /api/mp/1v1/remote relays the player's game server connection to
 //   that address frame for frame. Only the first Authenticate is rewritten,
@@ -21,10 +21,8 @@
 // in the URL; its master and game servers are on a second host
 // (MP_1V1_REMOTE_HOSTS).
 //
-// Ranked stays here (accounts only, results kept by 55GMS). Casual 1v1
-// matches played there are refereed from what the relay passes through
-// (remote-referee.js), so a signed-in player still gets XP, stats and battle
-// pass progress for them; they are never rated.
+// Ranked stays here. The remote referee watches casual matches, but
+// 4.46's casual events do not provide readable results.
 import { randomBytes, randomInt, createHmac } from "node:crypto";
 import fs from "node:fs";
 import WebSocket, { WebSocketServer } from "ws";
@@ -75,11 +73,8 @@ function gaidOf(peer) {
 }
 
 const CONNECT_TIMEOUT_MS = 10_000;
-// How long a login waits for its answer. Logins that work answer within
-// about 4 s; the other server sometimes never answers, and the player waits
-// this long before searching here instead.
-const LOGIN_TIMEOUT_MS = 5_000;
-const PING_MS = 5_000;
+// Bound each login and room request. Successful logins can take about 4 s.
+const OP_TIMEOUT_MS = 5_000;
 const HEARTBEAT_MS = 20_000;
 const MAX_BUFFERED = 1024 * 1024;
 const MAX_PENDING = 64;
@@ -92,6 +87,7 @@ export const remoteStats = { masters: 0, games: 0 };
 // else is refused, so this never dials somewhere a client picked.
 function allowed(addr) {
   try {
+    if (typeof addr !== "string") return false;
     const u = new URL(addr);
     return (u.protocol === "wss:" || u.protocol === "ws:") && REMOTE.hosts.has(u.host);
   } catch {
@@ -128,20 +124,29 @@ function toBuffer(data) {
   return data instanceof Buffer ? data : Buffer.concat(Array.isArray(data) ? data : [Buffer.from(data)]);
 }
 
-// Sends one operation on a fresh socket and resolves with its response.
-function ask(ws, opCode, params) {
+// One outstanding operation at a time, including the search and creation.
+// A silent master must not leave the client stuck on "Joining mode".
+function ask(ws, frame) {
+  const opCode = frame[2];
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => done(new Error(`no answer to op ${opCode}`)), LOGIN_TIMEOUT_MS);
+    const timer = setTimeout(() => done(new Error(`no answer to op ${opCode}`)), OP_TIMEOUT_MS);
     function done(err, value) {
       clearTimeout(timer);
+      ws.off("open", send);
       ws.off("message", onMessage);
       ws.off("close", onClose);
       ws.off("error", onClose);
       err ? reject(err) : resolve(value);
     }
     function onMessage(data) {
-      const res = readResponse(toBuffer(data));
-      if (res && res.opCode === opCode) done(null, res);
+      try {
+        const buf = toBuffer(data);
+        if (buf[1] === MsgType.DisconnectReason) return done(new Error("remote disconnected"));
+        const res = readResponse(buf);
+        if (res && res.opCode === opCode) done(null, res);
+      } catch (err) {
+        done(err);
+      }
     }
     function onClose(err) {
       done(err instanceof Error ? err : new Error("closed"));
@@ -149,9 +154,10 @@ function ask(ws, opCode, params) {
     ws.on("message", onMessage);
     ws.once("close", onClose);
     ws.once("error", onClose);
-    const send = () => ws.send(opBytes(opCode, params));
+    const send = () => ws.send(frame);
     if (ws.readyState === WebSocket.OPEN) send();
-    else ws.once("open", send);
+    else if (ws.readyState === WebSocket.CONNECTING) ws.once("open", send);
+    else onClose();
   });
 }
 
@@ -175,100 +181,64 @@ function ticket(id) {
 
 // --- master ---------------------------------------------------------------
 
-// Logs in to the other server's name server and master for this player.
-// Resolves with { send(buf), close() }; the master's messages go to the
-// player from then on. Rejects if either login fails.
-export async function openRemoteMaster(peer) {
+// The caller cancels this attempt if another local player arrives or the
+// client leaves. A successful search needs only the game ticket. A miss
+// needs the same master for PUN's follow-up CreateGame.
+export async function searchRemote(peer, buf, signal) {
   if (!REMOTE.enabled) throw new Error("no remote server");
   const login = new Map([
     [Param.ApplicationId, APP_ID],
-    [Param.AppVersion, typeof peer.state.appVersion === "string" ? peer.state.appVersion : APP_VERSION],
+    [Param.AppVersion, peer.state.appVersion || APP_VERSION],
     [Param.Nickname, REMOTE.name],
   ]);
-
   const nsUrl = new URL(REMOTE.url);
   nsUrl.searchParams.set("bv", BUILD_446);
   nsUrl.searchParams.set("gaid", gaidOf(peer));
   const ns = connect(nsUrl.toString());
   ns.on("error", () => {});
+  const cancelLogin = () => ns.terminate();
+  signal.addEventListener("abort", cancelLogin);
   let auth;
   try {
-    auth = await ask(ns, Op.Authenticate, new Map([...login, [Param.Region, REMOTE.region]]));
+    auth = await ask(ns, opBytes(Op.Authenticate, new Map([...login, [Param.Region, REMOTE.region]])));
   } finally {
+    signal.removeEventListener("abort", cancelLogin);
     ns.terminate();
   }
+  signal.throwIfAborted();
   const masterAddress = auth.params.get(Param.Address);
-  if (auth.rc !== Err.Ok || !allowed(masterAddress)) throw new Error(`name server refused (${auth.rc} ${auth.debug || ""})`);
+  if (auth.rc !== Err.Ok || !allowed(masterAddress)) throw new Error(`name server refused (${auth.rc})`);
 
   const master = connect(masterAddress);
   master.on("error", () => {});
-  let session;
-  try {
-    session = await ask(master, Op.Authenticate, new Map([...login, [Param.Token, auth.params.get(Param.Token)]]));
-  } catch (err) {
-    master.terminate();
-    throw err;
-  }
-  if (session.rc !== Err.Ok || peer.closed) {
-    master.terminate();
-    throw new Error(`master refused (${session.rc} ${session.debug || ""})`);
-  }
-
-  const state = {
-    token: session.params.get(Param.Token) ?? auth.params.get(Param.Token),
-    userId: session.params.get(Param.UserId) ?? auth.params.get(Param.UserId),
-  };
+  signal.addEventListener("abort", () => master.terminate(), { once: true });
+  const session = await ask(master, opBytes(Op.Authenticate, new Map([...login, [Param.Token, auth.params.get(Param.Token)]])));
+  signal.throwIfAborted();
+  if (session.rc !== Err.Ok) throw new Error(`master refused (${session.rc})`);
   remoteStats.masters++;
-  log("remote_master", { peer: peer.id, master: masterAddress });
+  master.once("close", () => remoteStats.masters--);
+  log("remote_master", { peer: peer.id, master: new URL(masterAddress).host });
 
-  const ping = setInterval(() => {
-    if (master.readyState !== WebSocket.OPEN) return;
-    const w = new Writer(32).byte(MAGIC).byte(MsgType.InternalOperationRequest).byte(Op.Ping);
-    master.send(w.params(new Map([[1, Date.now() % 2 ** 31 | 0]])).finish());
-  }, PING_MS);
-
-  let closed = false;
-  function close() {
-    if (closed) return;
-    closed = true;
-    clearInterval(ping);
-    remoteStats.masters--;
-    if (master.readyState === WebSocket.OPEN || master.readyState === WebSocket.CONNECTING) master.close();
-    if (!peer.closed) peer.close();
-  }
-
-  master.on("message", (data) => {
-    const buf = toBuffer(data);
-    if (buf.length < 2 || buf[0] !== MAGIC) return;
-    const type = buf[1];
-    if (type === MsgType.Event) return peer.sendBytes(buf);
-    if (type === MsgType.DisconnectReason) return close();
-    if (type !== MsgType.OperationResponse) return; // init and ping answers are ours
-    const res = readResponse(buf);
-    if (!res) return;
-    if (typeof res.params.get(Param.Token) === "string") state.token = res.params.get(Param.Token);
+  let token = session.params.get(Param.Token) ?? auth.params.get(Param.Token);
+  const userId = session.params.get(Param.UserId) ?? auth.params.get(Param.UserId);
+  async function match(frame) {
+    const res = await ask(master, frame);
+    signal.throwIfAborted();
+    if (typeof res.params.get(Param.Token) === "string") token = res.params.get(Param.Token);
+    if (res.opCode === Op.JoinRandomGame && res.rc === Err.NoRandomMatchFound) return false;
+    if (res.rc !== Err.Ok) throw new Error(`remote op ${res.opCode} refused (${res.rc})`);
     const gameAddress = res.params.get(Param.Address);
-    if (res.rc !== Err.Ok || typeof gameAddress !== "string") return peer.sendBytes(buf);
-    if (!allowed(gameAddress)) {
-      log("remote_bad_address", { peer: peer.id, op: res.opCode });
-      return peer.respond(res.opCode, Err.InternalServerError);
-    }
-    const id = issueTicket({ address: gameAddress, token: state.token, userId: state.userId, account: peer.state.account || null });
+    if (!allowed(gameAddress) || !token) throw new Error("invalid remote room");
+    const id = issueTicket({ address: gameAddress, token, userId, account: peer.state.account || null });
     res.raw.delete(Param.Address);
+    res.raw.delete(Param.Token); // Keep upstream credentials on the ticket.
     log("remote_room", { peer: peer.id, op: res.opCode, room: res.params.get(Param.RoomName) });
     peer.respond(res.opCode, res.rc, new Map([[Param.Address, `${address(peer, "remote")}?ticket=${id}`]]), res.debug, res.raw);
-  });
-  master.on("close", close);
-  peer.once("close", close);
+    return true;
+  }
 
-  return {
-    send(buf) {
-      if (master.readyState !== WebSocket.OPEN) return;
-      if (master.bufferedAmount > MAX_BUFFERED) return close();
-      master.send(buf);
-    },
-    close,
-  };
+  log("join_remote", { peer: peer.id });
+  return (await match(buf)) ? null : match;
 }
 
 // --- game server relay ----------------------------------------------------
@@ -435,7 +405,12 @@ function relay(client, t, ip) {
   function fromClient(data) {
     let buf = toBuffer(data);
     if (!authed) {
-      const rewritten = rewriteAuth(buf, t);
+      let rewritten;
+      try {
+        rewritten = rewriteAuth(buf, t);
+      } catch {
+        return end();
+      }
       if (rewritten) {
         authed = true;
         buf = rewritten;

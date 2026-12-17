@@ -602,11 +602,14 @@ impl Photon {
                 }
                 (initial, result) = resolve(&mut remote_login) => {
                     remote_login = None;
-                    if let Some(mut master) = result {
-                        if !remote::send_upstream(&mut master.socket, initial).await { break; }
-                        remote = Some(master);
-                    } else {
-                        peer.remote_failed();
+                    match peer.finish_remote_login(result.is_some()) {
+                        Answer::Frames(frames) => for frame in frames { peer.emit(frame); },
+                        Answer::Remote => {
+                            let Some(mut master) = result else { break; };
+                            if !remote::send_upstream(&mut master.socket, initial).await { break; }
+                            remote = Some(master);
+                        }
+                        Answer::Unhandled => break,
                     }
                 }
                 frame = next_master_frame(&mut remote) => {
@@ -896,6 +899,20 @@ impl Peer {
                 )])
             }
             Role::Name | Role::Chat => Answer::Unhandled,
+            // A remote search and a room join both need the client's login.
+            role
+                if self.context.game == GameMode::OneVOne
+                    && !self.authenticated
+                    && matches!((role, op), (Role::Master, 225) | (Role::Game, 226 | 227)) =>
+            {
+                Answer::Frames(vec![response(
+                    3,
+                    op,
+                    -3,
+                    Some("Not authenticated".into()),
+                    &Params::new(),
+                )])
+            }
             Role::Master => {
                 let identity = identity(
                     &self.context,
@@ -911,20 +928,6 @@ impl Peer {
                     params,
                     unix_millis() as u64,
                 )
-            }
-            // The room takes the client's build from its login.
-            Role::Game
-                if self.context.game == GameMode::OneVOne
-                    && !self.authenticated
-                    && matches!(op, 226 | 227) =>
-            {
-                Answer::Frames(vec![response(
-                    3,
-                    op,
-                    -3,
-                    Some("Not authenticated".into()),
-                    &Params::new(),
-                )])
             }
             Role::Game => {
                 let mut server = self.photon.server(self.context.game);
@@ -999,7 +1002,7 @@ impl Peer {
         })
     }
 
-    fn remote_failed(&mut self) {
+    fn finish_remote_login(&mut self, connected: bool) -> Answer {
         let identity = identity(
             &self.context,
             &self.game,
@@ -1007,17 +1010,12 @@ impl Peer {
             &self.game_address,
             &self.photon.remote,
         );
-        let mut server = self.photon.server(self.context.game);
-        if let Answer::Frames(frames) =
-            server
-                .master
-                .on_remote_failure(&mut self.master, &identity, unix_millis() as u64)
-            && let Some(output) = server.peers.get(&self.game.peer_id)
-        {
-            for frame in frames {
-                output.send(frame.into());
-            }
-        }
+        self.photon.server(self.context.game).master.finish_remote_login(
+            &mut self.master,
+            &identity,
+            connected,
+            unix_millis() as u64,
+        )
     }
 }
 

@@ -1,13 +1,13 @@
 // Master server: lobby and matchmaking. Sends players to the game server
 // with a room name; the room itself is played on /game.
 import { Op, Param, Err, Ev, JoinMode } from "../../src/photon/codes.js";
-import { Hashtable, StringArray, BoolArray, num } from "../../src/photon/protocol18.js";
+import { Hashtable, StringArray, BoolArray } from "../../src/photon/protocol18.js";
 import { address } from "./address.js";
 import { authenticate } from "./nameserver.js";
 import { registry, int } from "./rooms.js";
 import { isOnline, roomOf } from "./presence.js";
 import { log } from "../../src/log.js";
-import { remoteEnabled, openRemoteMaster } from "./remote.js";
+import { remoteEnabled, searchRemote } from "./remote.js";
 
 const lobbyPeers = new Set();
 
@@ -155,41 +155,77 @@ function findFriends(peer, opCode, params) {
   );
 }
 
-// --- the other server's queue ------------------------------------------
-// A casual search that finds no room here goes straight to the other
-// server's queue (remote.js): answering at once keeps the game's own
-// waiting room ("1/2") and its cancel button. This connection passes the
-// player's master operations through to it from then on. Parties stay here,
-// where the members can find their leader's room.
-function goRemote(peer, buf, answer) {
+// Keep a solo search available locally while Reloaded logs in and looks
+// for a room. A second matching player makes the first create here and
+// waits for it through the same creator queue as a local-only search.
+const remoteSearches = new Map(); // search key -> switch to local
+const REMOTE_CREATE_WAIT_MS = 12_000;
+
+function goRemote(peer, key, buf, find, answer) {
+  const started = Date.now();
+  const controller = new AbortController();
+  const { signal } = controller;
+  const attempt = { stop, create: null };
+  let expiry;
+  let createParams;
+
+  function stop() {
+    if (signal.aborted) return;
+    clearTimeout(expiry);
+    remoteSearches.delete(key);
+    peer.off("close", stop);
+    peer.state.remote = null;
+    peer.state.searching = false;
+    controller.abort();
+  }
+
+  function local() {
+    stop();
+    if (peer.closed) return;
+    if (createParams) return createLocal(peer, createParams);
+    // On a remote miss PUN has already been told to create a room.
+    if (attempt.create) creators.set(peer, { key, at: Date.now() });
+    else answer(find(), Date.now() - started);
+  }
+
+  function failed(err) {
+    if (signal.aborted) return;
+    log("remote_failed", { peer: peer.id, error: String(err.message || err) });
+    local();
+  }
+
   peer.state.searching = true;
-  openRemoteMaster(peer).then(
-    (remote) => {
-      if (peer.closed) return remote.close();
-      peer.state.remote = remote;
-      peer.state.searching = false;
-      log("join_remote", { peer: peer.id });
-      remote.send(buf);
-    },
-    (err) => {
-      log("remote_failed", { peer: peer.id, error: String(err.message || err) });
-      answer(null, 0);
-    },
-  );
+  peer.state.remote = attempt;
+  peer.once("close", stop);
+  remoteSearches.set(key, local);
+  searchRemote(peer, buf, signal).then((create) => {
+    if (signal.aborted) return;
+    if (!create) return stop();
+    peer.state.searching = false;
+    expiry = setTimeout(stop, REMOTE_CREATE_WAIT_MS);
+    attempt.create = (params, frame) => {
+      clearTimeout(expiry);
+      peer.state.searching = true;
+      createParams = params;
+      create(frame).then(stop, failed);
+    };
+    peer.respond(Op.JoinRandomGame, Err.NoRandomMatchFound, new Map(), "No match found");
+  }, failed);
 }
 
 export function masterOp(peer, opCode, params, rawParams, buf) {
-  // Matched on the other server: everything goes there now.
-  if (peer.state.remote) {
-    peer.state.remote.send(buf);
-    return;
+  const remote = peer.state.remote;
+  if ([Op.JoinGame, Op.LeaveLobby, Op.JoinLobby].includes(opCode)) {
+    remote?.stop();
+    peer.state.cancelWait?.();
+    creators.delete(peer);
   }
   switch (opCode) {
     case Op.Authenticate:
     case Op.AuthenticateOnce: {
       const first = !peer.state.authenticated;
       // The other server's login (remote.js) uses the game's own.
-      if (typeof params.get(Param.AppVersion) === "string") peer.state.appVersion = params.get(Param.AppVersion).slice(0, 64);
+      if (first && typeof params.get(Param.AppVersion) === "string") peer.state.appVersion = params.get(Param.AppVersion).slice(0, 64);
       authenticate(peer, opCode, params, "master");
       if (!first) return;
       lobbyPeers.add(peer);
@@ -220,7 +256,9 @@ export function masterOp(peer, opCode, params, rawParams, buf) {
       return findFriends(peer, opCode, params);
 
     case Op.JoinRandomGame: {
+      if (!peer.state.authenticated) return peer.respond(opCode, Err.OperationNotAllowedInCurrentState, new Map(), "Not authenticated");
       if (peer.state.searching) return peer.respond(opCode, Err.OperationNotAllowedInCurrentState, new Map(), "Already searching");
+      remote?.stop();
       const expected = params.get(Param.GameProperties);
       const lobbyName = typeof params.get(Param.LobbyName) === "string" ? params.get(Param.LobbyName) : "";
       // Remembered for a CreateGame that follows: PUN creates the room with
@@ -240,7 +278,8 @@ export function masterOp(peer, opCode, params, rawParams, buf) {
         if (refusal) return peer.respond(opCode, Err.OperationNotAllowedInCurrentState, new Map(), refusal);
       }
       const party = partyOf(params);
-      const accept = (room) => Boolean(room.ranked) === ranked && room.hasSpaceForAll(party.length ? party : [peer.state.userId]);
+      const members = [...new Set([peer.state.userId, ...party])];
+      const accept = (room) => Boolean(room.ranked) === ranked && room.hasSpaceForAll(members);
       const myRating = ranked ? ratingFor(peer, mode) : 0;
       const filter = ranked && sql ? sql.filter(([, , op]) => op === "=") : sql;
       const find = () =>
@@ -256,59 +295,53 @@ export function masterOp(peer, opCode, params, rawParams, buf) {
         peer.respond(opCode, Err.NoRandomMatchFound, new Map(), "No match found");
       };
       const waitMs = ranked ? RANKED_CREATOR_WAIT_MS : CREATOR_WAIT_MS;
+      // Switching a pending CreateGame to local can create the room
+      // synchronously, so look it up after the switch.
+      const solo = !ranked && members.length === 1 && remoteEnabled() && Boolean(buf);
+      if (solo) remoteSearches.get(key)?.();
       const room = find();
       if (room) return answer(room, 0);
       if (!creatorPending(key, peer, waitMs)) {
-        if (ranked || party.length > 1 || !remoteEnabled() || !buf) return answer(null, 0);
-        peer.state.searching = true;
-        return goRemote(peer, buf, answer);
+        return solo ? goRemote(peer, key, buf, find, answer) : answer(null, 0);
       }
       const started = Date.now();
       peer.state.searching = true;
+      function cancelWait() {
+        clearInterval(poll);
+        peer.off("close", cancelWait);
+        peer.state.cancelWait = null;
+        peer.state.searching = false;
+      }
       const poll = setInterval(() => {
         try {
           const found = find();
-          if (found || peer.closed || Date.now() - started > waitMs || !creatorPending(key, peer, waitMs)) {
-            clearInterval(poll);
+          if (found || Date.now() - started > waitMs || !creatorPending(key, peer, waitMs)) {
+            cancelWait();
+            // A creator can leave or fill the room before this player joins.
+            if (solo && !found) return masterOp(peer, opCode, params, rawParams, buf);
             answer(found, Date.now() - started);
           }
         } catch (err) {
-          clearInterval(poll);
-          peer.state.searching = false;
+          cancelWait();
           log("op_error", { role: "master", op: opCode, error: String(err.stack || err) });
           if (!peer.closed) peer.respond(opCode, Err.InternalServerError);
         }
       }, 50);
+      peer.state.cancelWait = cancelWait;
+      peer.once("close", cancelWait);
       return;
     }
 
     case Op.CreateGame: {
-      creators.delete(peer);
-      const props = params.get(Param.GameProperties) instanceof Hashtable ? params.get(Param.GameProperties) : peer.state.lastExpected;
-      const mode = modeOf(props, null);
-      const ranked = Boolean(mode && RANKED.test(mode));
-      if (ranked) {
-        const refusal = rankedRefusal(peer);
-        if (refusal) return peer.respond(opCode, Err.OperationNotAllowedInCurrentState, new Map(), refusal);
+      if (peer.state.searching) return peer.respond(opCode, Err.OperationNotAllowedInCurrentState, new Map(), "Already searching");
+      if (remote) {
+        // Only an unnamed solo creation belongs to the previous search.
+        const mode = modeOf(params.get(Param.GameProperties), null);
+        const solo = partyOf(params).every((id) => id === peer.state.userId);
+        if (buf && !params.get(Param.RoomName) && !RANKED.test(mode) && solo) return remote.create(params, buf);
+        remote.stop();
       }
-      const made = createRoom(peer, params.get(Param.RoomName));
-      if (!made.room) return createError(peer, opCode, made.error);
-      const room = made.room;
-      if (ranked) {
-        room.ranked = true;
-        room.mode = mode;
-        room.creatorRating = ratingFor(peer, mode);
-      }
-      // Until the creator reaches the game server, the room matches what they
-      // searched for, so a player searching meanwhile joins it instead of
-      // making a second room.
-      if (!params.has(Param.GameProperties) && peer.state.lastExpected) room.applyProps(peer.state.lastExpected);
-      // A room created without a lobby goes into the creator's current lobby.
-      if (!params.has(Param.LobbyName) && peer.state.lobby) room.lobbyName = peer.state.lobby;
-      applyCreateOptions(room, params);
-      room.creatorUserId = peer.state.userId;
-      log("create_room", { peer: peer.id, room: room.name, max: room.maxPlayers, props: describe(room.props), params: paramSummary(params) });
-      return sendToRoom(peer, opCode, room, partyOf(params));
+      return createLocal(peer, params);
     }
 
     case Op.JoinGame: {
@@ -334,6 +367,36 @@ export function masterOp(peer, opCode, params, rawParams, buf) {
     default:
       return false;
   }
+}
+
+function createLocal(peer, params) {
+  const opCode = Op.CreateGame;
+  creators.delete(peer);
+  const props = params.get(Param.GameProperties) instanceof Hashtable ? params.get(Param.GameProperties) : peer.state.lastExpected;
+  const mode = modeOf(props, null);
+  const ranked = Boolean(mode && RANKED.test(mode));
+  if (ranked) {
+    const refusal = rankedRefusal(peer);
+    if (refusal) return peer.respond(opCode, Err.OperationNotAllowedInCurrentState, new Map(), refusal);
+  }
+  const made = createRoom(peer, params.get(Param.RoomName));
+  if (!made.room) return createError(peer, opCode, made.error);
+  const room = made.room;
+  if (ranked) {
+    room.ranked = true;
+    room.mode = mode;
+    room.creatorRating = ratingFor(peer, mode);
+  }
+  // Until the creator reaches the game server, the room matches what they
+  // searched for, so a player searching meanwhile joins it instead of
+  // making a second room.
+  if (!params.has(Param.GameProperties) && peer.state.lastExpected) room.applyProps(peer.state.lastExpected);
+  // A room created without a lobby goes into the creator's current lobby.
+  if (!params.has(Param.LobbyName) && peer.state.lobby) room.lobbyName = peer.state.lobby;
+  applyCreateOptions(room, params);
+  room.creatorUserId = peer.state.userId;
+  log("create_room", { peer: peer.id, room: room.name, max: room.maxPlayers, props: describe(room.props), params: paramSummary(params) });
+  return sendToRoom(peer, opCode, room, partyOf(params));
 }
 
 // For logs: a Hashtable as plain key=value text.

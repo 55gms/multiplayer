@@ -21,11 +21,6 @@
 // in the URL; its master and game servers are on a second host
 // (MP_1V1_REMOTE_HOSTS).
 //
-// Connections say they come from https://55gms.com. Since about December
-// 2026 Reloaded's servers ignore logins from origins other than their
-// own, so the login times out (LOGIN_TIMEOUT_MS) and the player searches
-// here; that is left as it is unless Reloaded lets 55GMS in.
-//
 // Ranked stays here (accounts only, results kept by 55GMS). Casual 1v1
 // matches played there are refereed from what the relay passes through
 // (remote-referee.js), so a signed-in player still gets XP, stats and battle
@@ -104,9 +99,10 @@ function allowed(addr) {
   }
 }
 
+// This is a server-to-server connection. Reloaded ignores Photon logins
+// with a foreign browser Origin, even after accepting the WS upgrade.
 function connect(url) {
   return new WebSocket(url, [SUBPROTOCOL], {
-    origin: "https://55gms.com",
     maxPayload: MAX_MESSAGE_BYTES,
     perMessageDeflate: false,
     handshakeTimeout: CONNECT_TIMEOUT_MS,

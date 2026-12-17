@@ -252,7 +252,7 @@ impl Remote {
                 (ns, login.frame, Params::new(), Some(login.version))
             }
         };
-        let mut socket = connect(ns).await?;
+        let mut socket = connect(ns, login.mode).await?;
         let auth = ask(&mut socket, AUTHENTICATE, frame).await?;
         drop(socket);
         if auth.status != 0 {
@@ -265,7 +265,7 @@ impl Remote {
         } else {
             master_address
         };
-        let mut socket = connect(master_address).await?;
+        let mut socket = connect(master_address, login.mode).await?;
         let mut authentication = base_login;
         authentication.insert(
             TOKEN,
@@ -372,7 +372,7 @@ impl Remote {
         } else {
             ticket.address.clone()
         };
-        let dial = connect(address);
+        let dial = connect(address, ticket.mode);
         tokio::pin!(dial);
         let mut pending = VecDeque::new();
         let mut heartbeat = interval_at(Instant::now() + HEARTBEAT, HEARTBEAT);
@@ -527,12 +527,16 @@ fn url_for(mut base: Url, version: &ClientVersion, app: &str, trailing_slash: bo
     base
 }
 
-async fn connect(address: Url) -> Option<Upstream> {
+async fn connect(address: Url, mode: GameMode) -> Option<Upstream> {
     let mut request = address.as_str().into_client_request().ok()?;
-    request.headers_mut().insert(
-        header::ORIGIN,
-        HeaderValue::from_static("https://55gms.com"),
-    );
+    // Reloaded ignores logins with a foreign browser Origin. Its relay
+    // connects server-to-server on all three Photon roles.
+    if mode == GameMode::SmashKarts {
+        request.headers_mut().insert(
+            header::ORIGIN,
+            HeaderValue::from_static("https://55gms.com"),
+        );
+    }
     request.headers_mut().insert(
         header::SEC_WEBSOCKET_PROTOCOL,
         HeaderValue::from_static(SUBPROTOCOL),

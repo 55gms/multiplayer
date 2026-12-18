@@ -16,6 +16,7 @@ One server for the multiplayer games on [55GMS](https://github.com/55gms/55GMS).
 | Fartnership                          | `/api/mp/fartnership/ws`, `/api/mp/fartnership/api/presence`                              | JSON over WebSocket; rooms by 4-letter code, the game's own world runs here       |
 | Krillion: Puffer Party               | `/api/mp/krillion/rooms`, `/quick-play`, `/rating`, `/activity`, `/rooms/<code>/join`, `/act`, `/ws` | JSON over HTTP and WebSocket (`docs/krillion-party.md`); the game runs here       |
 | 8 Ball Pool | `/api/mp/pool/ws` | JSON over WebSocket, quick matches and private two-player rooms with server-side physics |
+| Texas Holdem Poker | `/api/mp/poker/ws` | JSON over WebSocket, public and private six-seat tables dealt by the server, with bots |
 | nitro.car                            | `/api/mp/nitro/regions`, `/presence`, `/matchmaking/*`, `/r/<region>/rooms/{party,match}/*` | JSON + binary frames over HTTP and WebSocket; authoritative 120 Hz sim here with 10 s local queue before client Wisp fallback |
 
 `GET /api/mp/health` reports the games and open connections.
@@ -54,12 +55,19 @@ MP_DEBUG=1 node .     # also log every operation with its parameters
 - `games/kartbros/` Kart Bros's session server, also Bike Bros's: `wire.js` (frames, MemoryPack, the message ids and fields) and `index.js` (`sessionGame(name)`: sessions, members, host, relay)
 - `games/krillion/` Puffer Party: the rules (`room.js`), rooms, quick play and sockets (`index.js`), the categories read from 55GMS (`pool.js`) and 55GMS accounts and ratings (`accounts.js`); `docs/krillion-party.md`
 - `games/pool/` 8 Ball Pool matchmaking, live cue previews and server-controlled games. Keep `table.js` identical to `misc/eight-ball-pool/table.js` in 55gms/assets for the offline rules and online shot animation.
+- `games/poker/` Texas Holdem: hand values (`hands.js`), the computer players (`bots.js`), one table's rules and timing (`table.js`), and sockets, rooms and codes (`index.js`). Keep the first three identical to `misc/texas-holdem-poker/` in 55gms/assets, which runs them in the browser for offline games.
 - `games/nitro/` nitro.car: parties, private matches, party-vs-bots, the 10 s local matchmaking queue (`index.js`), authoritative 120 Hz match rooms (`match.js`), and the game's own WASM simulation (`sim.js`, `mt9sAKpN.wasm`) built from the client bundles by `tools/nitro-sim.mjs`
 - `games/1v1/` the three Photon roles over one in-memory room registry (`rooms.js`), 55GMS accounts (`accounts.js`), the match referee (`referee.js`) and Photon Chat for 4.46's friends (`chat.js`)
 
 ## 8 Ball Pool
 
 Pool admits up to 64 paired tables per process. Each table simulates at most one shot at a time. New Pool sockets stop at 56 shared connections per IP, leaving the final eight slots for other games. The three-minute idle timer pauses during a shot and restarts when the server publishes the settled table.
+
+## Texas Holdem Poker
+
+No-limit, blinds 5/10. Everyone sits down with 1,000 chips and can take another 1,000 when broke; nothing is stored. The first message is `{t:"quick"}`, `{t:"host",name,bots}` or `{t:"join",code,name}`. After that a client sends `{t:"act",turn,a:"fold"|"call"|"raise",to}` (`call` also checks, `to` is the total bet for the street), `{t:"rebuy"}` or, from the host of a private table, `{t:"bots",on}`.
+
+The server answers with `{t:"state",…}` after every change, built per player by `Table.view()`: another player's cards are `null` until they are turned over, and the deck is never sent. A turn lasts 20 s; missing it checks or folds, and missing two in a row gives up the seat. Public tables hold bots up to five players, and bots leave between hands as people arrive. A process runs up to 100 tables.
 
 ## 1v1.lol
 

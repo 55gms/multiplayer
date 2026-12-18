@@ -73,12 +73,6 @@ export function step(balls, dt, shot, sound) {
       b.vy = (b.y === R ? 1 : -1) * Math.abs(b.vy) * 0.82;
       sound(210, Math.abs(b.vy) / 900);
     }
-    const speed = Math.hypot(b.vx, b.vy);
-    if (speed) {
-      const slow = Math.max(0, 1 - dt * (155 / speed + 0.28));
-      b.vx *= slow;
-      b.vy *= slow;
-    }
   }
 
   for (const a of balls) {
@@ -87,7 +81,7 @@ export function step(balls, dt, shot, sound) {
       const b = balls[i];
       if (b.down) continue;
       const d = distance(a, b);
-      if (d >= 2 * R || !d) continue;
+      if (d > 2 * R || !d) continue;
       const nx = (b.x - a.x) / d,
         ny = (b.y - a.y) / d;
       const overlap = R - d / 2;
@@ -106,7 +100,19 @@ export function step(balls, dt, shot, sound) {
       sound(770, closing / 850);
     }
   }
-  return balls.some((b) => b.vx || b.vy);
+
+  // Resolve contacts with the velocities that moved the balls. Friction
+  // can bring a soft shot to rest on the very step it reaches its target.
+  let moving = false;
+  for (const b of balls) {
+    const speed = Math.hypot(b.vx, b.vy);
+    if (!speed) continue;
+    const slow = Math.max(0, 1 - dt * (155 / speed + 0.28));
+    b.vx *= slow;
+    b.vy *= slow;
+    if (slow > 0) moving = true;
+  }
+  return moving;
 }
 
 // Shared with games/pool/table.js on the multiplayer server. Every shot

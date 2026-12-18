@@ -1,11 +1,15 @@
 import { randomInt } from "node:crypto";
 import { WebSocketServer } from "ws";
-import { acceptConnection, clientIp, rateLimiter } from "../../src/limits.js";
+import { acceptConnection, clientIp, MAX_CONNECTIONS_PER_IP, rateLimiter } from "../../src/limits.js";
 import { TICK, rack, canPlace, startShot, step, finishShot } from "./table.js";
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
 const privateRooms = new Map();
 const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+// Leave the last eight shared slots per address available to other games.
+const POOL_IP_LIMIT = MAX_CONNECTIONS_PER_IP - 8;
+// Each paired table can run one physics simulation at a time.
+const MAX_MATCHES = 64;
 let quick = null;
 let matches = 0;
 
@@ -108,6 +112,9 @@ class Table {
       return send(other, { t: "aim", angle, power });
     }
     if (m.t !== "shoot") return;
+    // The idle deadline only applies while waiting for a player. publish()
+    // starts a fresh deadline once the balls settle.
+    clearTimeout(this.timeout);
     this.turn.phase = "rolling";
     const shot = startShot(this.balls, this.groups[player], angle, power);
     for (const p of this.players) send(p, { t: "shot", angle, power });
@@ -127,6 +134,7 @@ class Table {
 function silent() {}
 
 function enter(ws, m) {
+  if (matches >= MAX_MATCHES) return end(ws, "All pool tables are busy. Try again shortly.");
   if (m.t === "quick") {
     if (quick) return quick.join(ws);
     quick = new Table(ws, null);
@@ -182,7 +190,7 @@ export default {
   name: "pool",
   upgrade(req, socket, head, rest) {
     if (rest !== "ws") return socket.destroy();
-    const release = acceptConnection(clientIp(req));
+    const release = acceptConnection(clientIp(req), POOL_IP_LIMIT);
     if (!release) return socket.destroy();
     socket.once("close", release);
     wss.handleUpgrade(req, socket, head, connect);

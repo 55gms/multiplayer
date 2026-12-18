@@ -33,9 +33,10 @@ export function clientIp(req) {
 }
 
 // Returns a function that gives the slot back, or null when the address is at its cap.
-export function acceptConnection(ip) {
+// Games may stop admitting players earlier to leave room for other games.
+export function acceptConnection(ip, limit = MAX_CONNECTIONS_PER_IP) {
   const count = perIp.get(ip) || 0;
-  if (count >= MAX_CONNECTIONS_PER_IP) return null;
+  if (count >= MAX_CONNECTIONS_PER_IP || count >= limit) return null;
   perIp.set(ip, count + 1);
   let released = false;
   return () => {

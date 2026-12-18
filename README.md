@@ -57,6 +57,10 @@ MP_DEBUG=1 node .     # also log every operation with its parameters
 - `games/nitro/` nitro.car: parties, private matches, party-vs-bots, the 10 s local matchmaking queue (`index.js`), authoritative 120 Hz match rooms (`match.js`), and the game's own WASM simulation (`sim.js`, `mt9sAKpN.wasm`) built from the client bundles by `tools/nitro-sim.mjs`
 - `games/1v1/` the three Photon roles over one in-memory room registry (`rooms.js`), 55GMS accounts (`accounts.js`), the match referee (`referee.js`) and Photon Chat for 4.46's friends (`chat.js`)
 
+## 8 Ball Pool
+
+Pool admits up to 64 paired tables per process. Each table simulates at most one shot at a time. New Pool sockets stop at 56 shared connections per IP, leaving the final eight slots for other games. The three-minute idle timer pauses during a shot and restarts when the server publishes the settled table.
+
 ## 1v1.lol
 
 The build 55GMS hosts is 1v1.LOL 4.46 (Unity 2021.3, PUN 2, AppVersion `0.287_2.42`); 3.800, whose own Photon app was shut down, is no longer served. The game page in 55GMS (`static/misc/nowgg/index.html`) sends the game's Photon connections to `/api/mp/1v1/ns` on the page's own host. For local work, set `localStorage["gms-mp-base"] = "ws://localhost:8093/api/mp"` on the 55GMS page.

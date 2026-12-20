@@ -1,7 +1,7 @@
 import { randomInt } from "node:crypto";
 import { WebSocketServer } from "ws";
 import { acceptConnection, clientIp, MAX_CONNECTIONS_PER_IP, rateLimiter } from "../../src/limits.js";
-import { TICK, rack, canPlace, startShot, step, finishShot } from "./table.js";
+import { TICK, STROKE_SECONDS, rack, canPlace, startShot, step, finishShot } from "./table.js";
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
 const privateRooms = new Map();
@@ -104,24 +104,31 @@ class Table {
       return this.publish({ player, phase: "aim", reason: "Cue ball placed" });
     }
     if (!Number.isFinite(m.angle) || !Number.isInteger(m.power) || m.power < 5 || m.power > 100) return;
-    const { angle, power } = m;
+    // Clients without a spin picker still play center-ball shots.
+    const { angle, power, spin = { side: 0, top: 0 } } = m;
+    if (!Number.isFinite(spin?.side) || !Number.isFinite(spin?.top) ||
+        Math.hypot(spin.side, spin.top) > 1.000001) return;
+    const contact = { side: spin.side, top: spin.top };
     if (m.t === "aim") {
       const now = Date.now();
       if (now < this.nextAim) return;
       this.nextAim = now + 50;
-      return send(other, { t: "aim", angle, power });
+      return send(other, { t: "aim", angle, power, spin: contact });
     }
     if (m.t !== "shoot") return;
     // The idle deadline only applies while waiting for a player. publish()
     // starts a fresh deadline once the balls settle.
     clearTimeout(this.timeout);
     this.turn.phase = "rolling";
-    const shot = startShot(this.balls, this.groups[player], angle, power);
-    for (const p of this.players) send(p, { t: "shot", angle, power });
+    const shot = startShot(this.balls, this.groups[player], angle, power, contact);
+    for (const p of this.players) send(p, { t: "shot", angle, power, spin: contact });
     // Clients animate the same input. Only this simulation decides the next
     // turn, and the snapshot replaces any drift or missed frames.
+    // Leave both screens time to animate the cue before the first tick.
+    let windup = Math.round(STROKE_SECONDS / TICK);
     this.timer = setInterval(() => {
       for (let i = 0; i < 6; i++) {
+        if (windup > 0) { windup--; continue; }
         if (step(this.balls, TICK, shot, silent)) continue;
         clearInterval(this.timer);
         this.publish(finishShot(this.balls, this.groups, player, shot));

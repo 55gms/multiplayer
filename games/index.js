@@ -7,6 +7,7 @@ import digdig from "./digdig/index.js";
 import smashkarts from "./smashkarts/index.js";
 import nitro from "./nitro/index.js";
 import pool from "./pool/index.js";
+import poker from "./poker/index.js";
 import kartbros, { sessionGame } from "./kartbros/index.js";
 import { basketbros, soccerbros, baseballbros, footballbros, hockeybros, wrestlebros, fightbros } from "./bros/index.js";
 
@@ -24,6 +25,7 @@ export default {
   smashkarts,
   nitro,
   pool,
+  poker,
   kartbros,
   // Bike Bros plays on the same servers as Kart Bros (*.kartbros.io), with the same protocol.
   bikebros: sessionGame("bikebros"),

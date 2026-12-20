@@ -103,3 +103,16 @@ test("a spinning break settles deterministically, in bounds, without overlap", (
   }
   assert.deepEqual(simulate(), simulate());
 });
+
+test("a center break spreads the rack instead of only ejecting the corners", () => {
+  const balls = rack();
+  const initial = rack();
+  settle(balls, startShot(balls, null, 0, 85));
+  const spread = balls
+    .slice(1)
+    .filter(
+      (b) =>
+        b.down || Math.hypot(b.x - initial[b.n].x, b.y - initial[b.n].y) > 50,
+    );
+  assert.ok(spread.length >= 7);
+});

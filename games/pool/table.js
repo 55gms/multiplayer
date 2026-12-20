@@ -26,8 +26,8 @@ export function rack() {
     for (let col = 0; col <= row; col++) {
       add(
         order[index++],
-        750 + row * Math.sqrt(3) * (R + 0.06),
-        250 + (2 * col - row) * (R + 0.06),
+        750 + row * Math.sqrt(3) * R,
+        250 + (2 * col - row) * R,
       );
     }
   }
@@ -78,6 +78,8 @@ export function contactTime(x, y, vx, vy, r) {
   const gap = x * x + y * y - r * r;
   const disc = approach * approach - speed2 * gap;
   if (disc <= 0) return Infinity;
+  // Keep touching rack contacts simultaneous despite rounding in sqrt(3).
+  if (gap < EPS) return 0;
   return Math.max(0, gap / (approach + Math.sqrt(disc)));
 }
 
@@ -262,6 +264,7 @@ export function shotSpeed(power) {
 }
 
 export function startShot(balls, assigned, angle, power, spin = {}) {
+  for (const b of balls) b.rx = b.ry = b.side = 0;
   const cue = balls[0];
   const speed = shotSpeed(power);
   cue.vx = Math.cos(angle) * speed;

@@ -28,6 +28,7 @@ export class Table {
     this.phase = "wait";
     this.board = [];
     this.button = random(SEATS);
+    this.lastBig = null;
     this.hand = 0;
     this.turn = 0;
     this.toAct = -1;
@@ -169,9 +170,13 @@ export class Table {
     this.deck = shuffled();
     for (const p of ready) p.cards = [this.deck.pop(), this.deck.pop()];
     this.button = this.next(this.button, isLive);
-    // With two players the dealer posts the small blind.
+    // With two players the dealer posts the small blind; advance past a
+    // repeat big blind when play narrows to heads-up.
+    if (ready.length === 2 && this.seats[this.next(this.button, isLive)] === this.lastBig)
+      this.button = this.next(this.button, isLive);
     const small = ready.length === 2 ? this.button : this.next(this.button, isLive);
     const big = this.next(small, isLive);
+    this.lastBig = this.seats[big];
     this.pay(this.seats[small], SMALL);
     this.pay(this.seats[big], BIG);
     this.seats[small].last = "Small blind";

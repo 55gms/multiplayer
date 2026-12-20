@@ -93,8 +93,7 @@ class Room {
     const { table } = this;
     if (m.t === "act") {
       if (m.turn !== table.turn || table.seats[table.toAct] !== ws.player) return;
-      ws.player.misses = 0;
-      table.act(ws.player, { a: m.a, to: m.to });
+      if (table.act(ws.player, { a: m.a, to: m.to })) ws.player.misses = 0;
     } else if (m.t === "rebuy") table.rebuy(ws.player);
     else if (m.t === "bots" && ws === this.host) table.setBots(m.on === true);
   }

@@ -87,8 +87,12 @@ export function finishRules(balls, groups, player, shot, rules = {}, state, open
   const events = [];
   const legalPots = shot.potted.filter((n) => shot.legal.includes(n));
   if (legalPots.length >= 2) events.push("combo");
-  if (opening && shot.potted.includes(8) && !shot.potted.includes(0))
+  // A clean break that drops the 8 wins on the spot (the bar rule the
+  // Lucky Break achievement is named for). A scratch with it still loses.
+  if (opening && shot.potted.includes(8) && !shot.potted.includes(0) && shot.first !== null) {
     events.push("breakEight");
+    return { phase: "over", player, reason: "8 on the break", events };
+  }
 
   // The 8 into the wrong pocket loses, like sinking it early.
   if (

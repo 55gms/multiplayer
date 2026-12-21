@@ -397,7 +397,7 @@ export class Table {
       ...(this.rival ? { rival: this.rival.id } : {}),
       won,
       opponentAccount: Boolean(this.seats[1 - seat]?.account),
-      events: [...this.events[seat]],
+      events: [...this.events[seat]].slice(0, 64),
       runOut: won && runOut,
       streak: won ? p.streak : 0,
     };

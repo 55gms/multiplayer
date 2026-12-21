@@ -235,6 +235,8 @@ export function step(balls, dt, shot, sound) {
       a.down = true;
       a.vx = a.vy = a.rx = a.ry = a.side = 0;
       shot.potted.push(a.n);
+      // Which pocket, by index into pockets: call-pocket rules need it.
+      (shot.holes ??= []).push(pockets.indexOf(hole));
     } else if (b) collide(a, b, shot, sound);
     else bounce(a, nx, ny, sound);
   }

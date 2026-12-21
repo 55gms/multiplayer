@@ -15,7 +15,7 @@ One server for the multiplayer games on [55GMS](https://github.com/55gms/55GMS).
 | Bike Bros                            | `/api/mp/bikebros/play`, `/api/mp/bikebros/ping`                                          | Kart Bros's session server, with its own sessions                                  |
 | Fartnership                          | `/api/mp/fartnership/ws`, `/api/mp/fartnership/api/presence`                              | JSON over WebSocket; rooms by 4-letter code, the game's own world runs here       |
 | Krillion: Puffer Party               | `/api/mp/krillion/rooms`, `/quick-play`, `/rating`, `/activity`, `/rooms/<code>/join`, `/act`, `/ws` | JSON over HTTP and WebSocket (`docs/krillion-party.md`); the game runs here       |
-| 8 Ball Pool | `/api/mp/pool/ws` | JSON over WebSocket, quick matches and private two-player rooms with server-side physics |
+| 8 Ball Pool | `/api/mp/pool/ws` | JSON over WebSocket: quick and private two-player tables, league games against computer rivals and Winner Stays rooms, with server-side physics and results on 55GMS accounts (`games/pool/README.md`) |
 | Texas Holdem Poker | `/api/mp/poker/ws` | JSON over WebSocket, public and private six-seat tables dealt by the server, with bots |
 | Last Stop Blackjack | `/api/mp/blackjack/ws` | JSON over WebSocket: solo, shared five-seat and Express race tables dealt by the server, chips on 55GMS accounts (`games/blackjack/README.md`) |
 | nitro.car                            | `/api/mp/nitro/regions`, `/presence`, `/matchmaking/*`, `/r/<region>/rooms/{party,match}/*` | JSON + binary frames over HTTP and WebSocket; authoritative 120 Hz sim here with 10 s local queue before client Wisp fallback |
@@ -55,7 +55,7 @@ MP_DEBUG=1 node .     # also log every operation with its parameters
 - `games/smashkarts/` the three Photon roles for Smash Karts (copies of 1v1's `rooms.js`, `game.js` and `presence.js`, without the referee and ranked code), and `remote.js`, the relay to the official Photon cloud
 - `games/kartbros/` Kart Bros's session server, also Bike Bros's: `wire.js` (frames, MemoryPack, the message ids and fields) and `index.js` (`sessionGame(name)`: sessions, members, host, relay)
 - `games/krillion/` Puffer Party: the rules (`room.js`), rooms, quick play and sockets (`index.js`), the categories read from 55GMS (`pool.js`) and 55GMS accounts and ratings (`accounts.js`); `docs/krillion-party.md`
-- `games/pool/` 8 Ball Pool matchmaking, live cue previews and server-controlled games. Keep `table.js` identical to `misc/eight-ball-pool/table.js` in 55gms/assets for the offline rules and online shot animation.
+- `games/pool/` 8 Ball Pool: the physics, the computer's aim and the league rules (`table.js`, `aim.js`, `league.js`, identical to `misc/eight-ball-pool/` in 55gms/assets), one table (`tables.js`), rival and Winner Stays tables (`rival.js`, `stays.js`), 55GMS accounts (`accounts.js`) and sockets and codes (`index.js`); `games/pool/README.md`
 - `games/poker/` Texas Holdem: hand values (`hands.js`), the computer players (`bots.js`), one table's rules and timing (`table.js`), and sockets, rooms and codes (`index.js`). Keep the first three identical to `misc/texas-holdem-poker/` in 55gms/assets, which runs them in the browser for offline games.
 - `games/blackjack/` Last Stop Blackjack: the rules (`table.js`, identical to `misc/blackjack/table.js` in 55gms/assets), one table's flow (`room.js`), 55GMS accounts (`accounts.js`) and sockets and codes (`index.js`); `games/blackjack/README.md`
 - `games/nitro/` nitro.car: parties, private matches, party-vs-bots, the 10 s local matchmaking queue (`index.js`), authoritative 120 Hz match rooms (`match.js`), and the game's own WASM simulation (`sim.js`, `mt9sAKpN.wasm`) built from the client bundles by `tools/nitro-sim.mjs`
@@ -63,7 +63,7 @@ MP_DEBUG=1 node .     # also log every operation with its parameters
 
 ## 8 Ball Pool
 
-Pool admits up to 64 paired tables per process. Each table simulates at most one shot at a time. New Pool sockets stop at 56 shared connections per IP, leaving the final eight slots for other games. The three-minute idle timer pauses during a shot and restarts when the server publishes the settled table.
+Pool admits up to 128 tables of any kind per process (two-player, league and Winner Stays). Each table simulates at most one shot at a time. New Pool sockets stop at 56 shared connections per IP, leaving the final eight slots for other games. A two-player table's three-minute idle timer pauses during a shot and restarts when the server publishes the settled table. See `games/pool/README.md` for the protocol.
 
 ## Texas Holdem Poker
 

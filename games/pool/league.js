@@ -135,21 +135,27 @@ export function finishRules(balls, groups, player, shot, rules = {}, state, open
   if (turn.phase === "place" && rules.kitchen) {
     turn.kitchen = true;
     // finishShot spotted the cue anywhere; bring it behind the line.
-    if (balls[0].x > KITCHEN_X) {
-      for (let i = 0; i < 12; i++) {
-        const spot = { x: 120 + (i % 3) * 64, y: 90 + Math.floor(i / 3) * 107 };
-        if (canPlace(balls, spot)) {
-          Object.assign(balls[0], spot, { down: false });
-          break;
-        }
-      }
-    }
+    toKitchen(balls);
   }
   return turn;
 }
 
-// A shot clock that ran out: the other player gets ball in hand.
-export function clockFoul(player, rules = {}) {
+// Moves a cue ball past the line to a free spot behind it.
+function toKitchen(balls) {
+  if (balls[0].x <= KITCHEN_X) return;
+  for (let i = 0; i < 12; i++) {
+    const spot = { x: 120 + (i % 3) * 64, y: 90 + Math.floor(i / 3) * 107 };
+    if (canPlace(balls, spot)) {
+      Object.assign(balls[0], spot, { down: false });
+      break;
+    }
+  }
+}
+
+// A shot clock that ran out: the other player gets ball in hand, behind
+// the line under kitchen rules (balls is moved in place).
+export function clockFoul(player, rules = {}, balls) {
+  if (rules.kitchen && balls) toKitchen(balls);
   return { phase: "place", player: 1 - player, reason: "Shot clock", kitchen: !!rules.kitchen, events: [] };
 }
 

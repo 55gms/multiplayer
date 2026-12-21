@@ -59,8 +59,9 @@ export async function verifyToken(token) {
 // Takes `amount` chips from an account for one stake. 55GMS applies each
 // source once, so asking again after a lost answer is safe; it is asked twice
 // before giving up. { chips } when 55GMS took them, { refused: true, chips? }
-// when it would not (balance short), { unknown: true } when it never answered:
-// the stake is then not played, and the source is logged so it can be checked.
+// when it would not (409 chips: balance short), { unknown: true } when it
+// never answered: the stake is then not played, and voided with 55GMS in the
+// background in case it was taken after all.
 export async function placeBet(uuid, source, amount) {
   if (!accountsEnabled) return { unknown: true };
   let last = "";
@@ -78,7 +79,38 @@ export async function placeBet(uuid, source, amount) {
     }
   }
   log("blackjack_bet_unknown", { uuid, source, amount, error: last });
+  voidStake(uuid, source);
   return { unknown: true };
+}
+
+// Gives back a stake that may have been taken without the answer arriving.
+// 55GMS voids each source once (and reports whether there was one to void);
+// 409 settled means that round was already paid, which is final. Retried
+// like settle, then logged as dropped so it can be put right by hand.
+async function voidStake(uuid, source) {
+  for (let attempt = 0; ; attempt++) {
+    let reason;
+    try {
+      const { status, body } = await call("void", { uuid, source }, SETTLE_MS);
+      if (status === 200) {
+        if (body?.voided) log("blackjack_void_applied", { uuid, source, chips: count(body.chips) });
+        return;
+      }
+      reason = `HTTP ${status}`;
+      if (status >= 400 && status < 500 && status !== 403 && status !== 429) {
+        log("blackjack_void_refused", { uuid, source, status, error: String(body?.error || "") });
+        return;
+      }
+    } catch (err) {
+      reason = error(err);
+    }
+    if (attempt >= SETTLE_RETRY_MS.length) {
+      log("blackjack_void_dropped", { uuid, source, error: reason });
+      return;
+    }
+    log("blackjack_void_failed", { uuid, source, error: reason, retryMs: SETTLE_RETRY_MS[attempt] });
+    await wait(SETTLE_RETRY_MS[attempt]);
+  }
 }
 
 // Credits one round to an account: 55GMS's answer
@@ -93,7 +125,8 @@ export async function settle(body) {
       const { status, body: answer } = await call("settle", body, SETTLE_MS);
       if (status === 200) return answer;
       reason = `HTTP ${status}`;
-      // A request 55GMS will never accept is not sent again.
+      // A request 55GMS will never accept (409 staked: more than the bets it
+      // took for the round) is final: logged, not sent again.
       if (status >= 400 && status < 500 && status !== 403 && status !== 429) {
         log("blackjack_settle_refused", { ...body, status, error: String(answer?.error || "") });
         return null;
@@ -110,8 +143,8 @@ export async function settle(body) {
   }
 }
 
-// The Express prize for a race an account won: { chips, achievements }, or
-// null. 55GMS applies each source once and caps prizes per day.
+// The Express prize for a race an account won: { chips, prize, achievements }
+// (prize is 0 past the daily cap), or null. 55GMS applies each source once.
 export async function racePrize(uuid, source) {
   if (!accountsEnabled) return null;
   for (let attempt = 0; attempt < 3; attempt++) {

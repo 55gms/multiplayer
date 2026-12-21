@@ -250,7 +250,7 @@ export class Table {
     if (this.forfeitsOnClock(p)) {
       return this.finish({ phase: "over", player: 1 - player, reason: "Three shot clocks missed", events: [] }, null);
     }
-    this.publish(clockFoul(player, this.rules));
+    this.publish(clockFoul(player, this.rules, this.balls));
   }
 
   forfeitsOnClock() {

@@ -603,6 +603,7 @@ export class Room {
               t: "you",
               race: true,
               chips: Number.isFinite(chips) ? chips : null,
+              prize: Number(answer.prize) || 0,
               achievements: Array.isArray(answer.achievements) ? answer.achievements : [],
             });
           }).catch((err) => this.failed("prize", err)),
